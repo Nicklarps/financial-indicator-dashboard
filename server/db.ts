@@ -1,11 +1,21 @@
-import { eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
-import { ENV } from './_core/env';
+import {
+  InsertMacroIndicator,
+  InsertMacroObservation,
+  InsertUpdateNotification,
+  InsertUser,
+  macroIndicators,
+  macroObservations,
+  refreshRuns,
+  updateNotifications,
+  users,
+} from "../drizzle/schema";
+import { ENV } from "./_core/env";
+import { compareValues, isJune2026OrLater } from "./comparisons";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
-// Lazily create the drizzle instance so local tooling can run without a DB.
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
@@ -19,74 +29,239 @@ export async function getDb() {
 }
 
 export async function upsertUser(user: InsertUser): Promise<void> {
-  if (!user.openId) {
-    throw new Error("User openId is required for upsert");
-  }
-
+  if (!user.openId) throw new Error("User openId is required for upsert");
   const db = await getDb();
-  if (!db) {
-    console.warn("[Database] Cannot upsert user: database not available");
-    return;
+  if (!db) return;
+  const values: InsertUser = { openId: user.openId };
+  const updateSet: Record<string, unknown> = {};
+  const textFields = ["name", "email", "loginMethod"] as const;
+  for (const field of textFields) {
+    if (user[field] !== undefined) {
+      values[field] = user[field] ?? null;
+      updateSet[field] = user[field] ?? null;
+    }
   }
-
-  try {
-    const values: InsertUser = {
-      openId: user.openId,
-    };
-    const updateSet: Record<string, unknown> = {};
-
-    const textFields = ["name", "email", "loginMethod"] as const;
-    type TextField = (typeof textFields)[number];
-
-    const assignNullable = (field: TextField) => {
-      const value = user[field];
-      if (value === undefined) return;
-      const normalized = value ?? null;
-      values[field] = normalized;
-      updateSet[field] = normalized;
-    };
-
-    textFields.forEach(assignNullable);
-
-    if (user.lastSignedIn !== undefined) {
-      values.lastSignedIn = user.lastSignedIn;
-      updateSet.lastSignedIn = user.lastSignedIn;
-    }
-    if (user.role !== undefined) {
-      values.role = user.role;
-      updateSet.role = user.role;
-    } else if (user.openId === ENV.ownerOpenId) {
-      values.role = 'admin';
-      updateSet.role = 'admin';
-    }
-
-    if (!values.lastSignedIn) {
-      values.lastSignedIn = new Date();
-    }
-
-    if (Object.keys(updateSet).length === 0) {
-      updateSet.lastSignedIn = new Date();
-    }
-
-    await db.insert(users).values(values).onDuplicateKeyUpdate({
-      set: updateSet,
-    });
-  } catch (error) {
-    console.error("[Database] Failed to upsert user:", error);
-    throw error;
+  if (user.lastSignedIn !== undefined) {
+    values.lastSignedIn = user.lastSignedIn;
+    updateSet.lastSignedIn = user.lastSignedIn;
   }
+  if (user.role !== undefined) {
+    values.role = user.role;
+    updateSet.role = user.role;
+  } else if (user.openId === ENV.ownerOpenId) {
+    values.role = "admin";
+    updateSet.role = "admin";
+  }
+  if (!values.lastSignedIn) values.lastSignedIn = new Date();
+  if (Object.keys(updateSet).length === 0) updateSet.lastSignedIn = new Date();
+  await db.insert(users).values(values).onDuplicateKeyUpdate({ set: updateSet });
 }
 
 export async function getUserByOpenId(openId: string) {
   const db = await getDb();
-  if (!db) {
-    console.warn("[Database] Cannot get user: database not available");
-    return undefined;
-  }
-
+  if (!db) return undefined;
   const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
-
-  return result.length > 0 ? result[0] : undefined;
+  return result[0];
 }
 
-// TODO: add feature queries here as your schema grows.
+export async function getMacroIndicators(geography?: string) {
+  const db = await getDb();
+  if (!db) return [];
+  const query = db.select().from(macroIndicators);
+  return geography && geography !== "All"
+    ? query.where(eq(macroIndicators.geography, geography)).orderBy(macroIndicators.sortOrder)
+    : query.orderBy(macroIndicators.sortOrder);
+}
+
+const periodKey = (period: string) => period.replace(/[^0-9]/g, "");
+
+export async function getMacroDashboard(geography = "Hong Kong") {
+  const db = await getDb();
+  if (!db) return { indicators: [], lastRefresh: null, freshnessSummary: { freshCount: 0, totalCount: 0, minDate: "2026-06" } };
+
+  const indicators = await getMacroIndicators(geography);
+  const observations = await db.select().from(macroObservations).orderBy(desc(macroObservations.fetchedAt));
+
+  const byIndicator = new Map<number, typeof observations>();
+  for (const obs of observations) {
+    const list = byIndicator.get(obs.indicatorId) ?? [];
+    list.push(obs);
+    byIndicator.set(obs.indicatorId, list);
+  }
+
+  const runs = await db.select().from(refreshRuns).orderBy(desc(refreshRuns.startedAt)).limit(1);
+
+  let freshCount = 0;
+  const cards = indicators.map((indicator) => {
+    const history = (byIndicator.get(indicator.id) ?? [])
+      .slice()
+      .sort((a, b) => periodKey(b.period).localeCompare(periodKey(a.period)))
+      .filter((obs, idx, arr) => arr.findIndex((c) => c.period === obs.period) === idx)
+      .slice(0, 12);
+
+    const latest = history[0] ?? null;
+    const previous = history[1] ?? null;
+    const comparison = latest && previous ? compareValues(indicator.unit, latest.value, previous.value) : null;
+    const isFresh = latest ? isJune2026OrLater(latest.period) : false;
+    if (isFresh) freshCount++;
+
+    return {
+      ...indicator,
+      latest,
+      previous,
+      history,
+      comparison,
+      isFresh,
+    };
+  });
+
+  return {
+    indicators: cards,
+    lastRefresh: runs[0] ?? null,
+    freshnessSummary: {
+      freshCount,
+      totalCount: indicators.length,
+      percentage: indicators.length ? Math.round((freshCount / indicators.length) * 100) : 0,
+      minRequiredDate: "June 2026",
+    },
+  };
+}
+
+export async function recordRefreshRun(input: {
+  status: string;
+  indicatorsChecked: number;
+  observationsSaved: number;
+  message?: string;
+  completedAt?: Date;
+}) {
+  const db = await getDb();
+  if (!db) return null;
+  return db.insert(refreshRuns).values(input);
+}
+
+export async function ensureMacroIndicators(definitions: Array<InsertMacroIndicator>) {
+  const db = await getDb();
+  if (!db) return 0;
+  let inserted = 0;
+  for (const def of definitions) {
+    const existing = await db
+      .select({ id: macroIndicators.id })
+      .from(macroIndicators)
+      .where(eq(macroIndicators.key, def.key))
+      .limit(1);
+    if (existing.length === 0) {
+      await db.insert(macroIndicators).values(def);
+      inserted += 1;
+    } else {
+      await db.update(macroIndicators).set(def).where(eq(macroIndicators.key, def.key));
+    }
+  }
+  return inserted;
+}
+
+export async function saveMacroObservation(input: InsertMacroObservation) {
+  const db = await getDb();
+  if (!db) return false;
+  const existing = await db
+    .select({ id: macroObservations.id })
+    .from(macroObservations)
+    .where(and(eq(macroObservations.indicatorId, input.indicatorId), eq(macroObservations.period, input.period)))
+    .limit(1);
+
+  if (existing[0]) {
+    await db.update(macroObservations).set(input).where(eq(macroObservations.id, existing[0].id));
+  } else {
+    await db.insert(macroObservations).values(input);
+  }
+  return true;
+}
+
+export async function saveUpdateNotifications(items: InsertUpdateNotification[]) {
+  const db = await getDb();
+  if (!db || items.length === 0) return 0;
+
+  for (const item of items) {
+    // Check if notification already exists for this indicator + period
+    const existing = await db
+      .select({ id: updateNotifications.id })
+      .from(updateNotifications)
+      .where(and(eq(updateNotifications.indicatorKey, item.indicatorKey), eq(updateNotifications.period, item.period)))
+      .limit(1);
+
+    if (existing[0]) {
+      await db.update(updateNotifications).set(item).where(eq(updateNotifications.id, existing[0].id));
+    } else {
+      await db.insert(updateNotifications).values(item);
+    }
+  }
+  return items.length;
+}
+
+export async function getUpdateNotifications(filters?: { geography?: string; urgency?: string; limit?: number }) {
+  const db = await getDb();
+  if (!db) return [];
+
+  const limitCount = filters?.limit ?? 50;
+  let query = db.select().from(updateNotifications).orderBy(desc(updateNotifications.createdAt)).limit(limitCount);
+
+  if (filters?.geography && filters.geography !== "All") {
+    query = db
+      .select()
+      .from(updateNotifications)
+      .where(eq(updateNotifications.geography, filters.geography))
+      .orderBy(desc(updateNotifications.createdAt))
+      .limit(limitCount) as any;
+  }
+
+  const rows = await query;
+  return rows;
+}
+
+export async function getCrossRegionOverview() {
+  const db = await getDb();
+  if (!db) return { regions: [], totalNotifications: 0, highUrgencyCount: 0 };
+
+  const allNotifications = await db
+    .select()
+    .from(updateNotifications)
+    .orderBy(desc(updateNotifications.createdAt))
+    .limit(100);
+
+  const indicators = await db.select().from(macroIndicators);
+  const byRegion = new Map<string, { total: number; fresh: number; indicators: number }>();
+
+  for (const ind of indicators) {
+    const cur = byRegion.get(ind.geography) ?? { total: 0, fresh: 0, indicators: 0 };
+    cur.indicators += 1;
+    byRegion.set(ind.geography, cur);
+  }
+
+  const notificationsByRegion = new Map<string, typeof allNotifications>();
+  for (const notif of allNotifications) {
+    const list = notificationsByRegion.get(notif.geography) ?? [];
+    list.push(notif);
+    notificationsByRegion.set(notif.geography, list);
+  }
+
+  const regionSummaries = Array.from(byRegion.entries()).map(([geography, stats]) => {
+    const notifs = notificationsByRegion.get(geography) ?? [];
+    const freshNotifs = notifs.filter((n) => n.isFresh === 1);
+    return {
+      geography,
+      indicatorCount: stats.indicators,
+      notificationCount: notifs.length,
+      freshCount: freshNotifs.length,
+      latestUpdate: notifs[0]?.createdAt ?? null,
+      topUpdate: notifs[0] ?? null,
+    };
+  });
+
+  const highUrgencyCount = allNotifications.filter((n) => n.urgency === "high").length;
+
+  return {
+    regions: regionSummaries,
+    notifications: allNotifications,
+    totalNotifications: allNotifications.length,
+    highUrgencyCount,
+  };
+}
