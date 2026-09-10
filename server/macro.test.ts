@@ -65,5 +65,12 @@ describe("Macro Engine Comparisons & Freshness", () => {
     expect(notifications.length).toBeGreaterThan(0);
     expect(notifications[0]?.summary).toBeDefined();
     expect(notifications[0]?.implication).toBeDefined();
+    for (let index = 1; index < notifications.length; index += 1) {
+      const previous = notifications[index - 1]!;
+      const current = notifications[index]!;
+      expect(new Date(previous.updatedAt).getTime()).toBeGreaterThanOrEqual(
+        new Date(current.updatedAt).getTime()
+      );
+    }
   });
 });

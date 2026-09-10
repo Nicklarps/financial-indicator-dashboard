@@ -206,14 +206,18 @@ export async function getUpdateNotifications(filters?: { geography?: string; urg
   if (!db) return [];
 
   const limitCount = filters?.limit ?? 50;
-  let query = db.select().from(updateNotifications).orderBy(desc(updateNotifications.createdAt)).limit(limitCount);
+  let query = db
+    .select()
+    .from(updateNotifications)
+    .orderBy(desc(updateNotifications.updatedAt), desc(updateNotifications.createdAt), desc(updateNotifications.id))
+    .limit(limitCount);
 
   if (filters?.geography && filters.geography !== "All") {
     query = db
       .select()
       .from(updateNotifications)
       .where(eq(updateNotifications.geography, filters.geography))
-      .orderBy(desc(updateNotifications.createdAt))
+      .orderBy(desc(updateNotifications.updatedAt), desc(updateNotifications.createdAt), desc(updateNotifications.id))
       .limit(limitCount) as any;
   }
 
@@ -228,7 +232,7 @@ export async function getCrossRegionOverview() {
   const allNotifications = await db
     .select()
     .from(updateNotifications)
-    .orderBy(desc(updateNotifications.createdAt))
+    .orderBy(desc(updateNotifications.updatedAt), desc(updateNotifications.createdAt), desc(updateNotifications.id))
     .limit(100);
 
   const indicators = await db.select().from(macroIndicators);
@@ -255,7 +259,7 @@ export async function getCrossRegionOverview() {
       indicatorCount: stats.indicators,
       notificationCount: notifs.length,
       freshCount: freshNotifs.length,
-      latestUpdate: notifs[0]?.createdAt ?? null,
+      latestUpdate: notifs[0]?.updatedAt ?? null,
       topUpdate: notifs[0] ?? null,
     };
   });

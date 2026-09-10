@@ -102,6 +102,7 @@ type NotificationItem = {
   sourceUrl: string;
   isFresh: number | null;
   createdAt: string | Date;
+  updatedAt: string | Date;
 };
 
 type CalendarEvent = {
@@ -174,6 +175,20 @@ function timeAgo(dateInput: string | Date | null | undefined): string {
   return `${diffDays}d ago`;
 }
 
+function formatUpdateTimestamp(dateInput: string | Date | null | undefined): string {
+  if (!dateInput) return "Update time unavailable";
+  const date = new Date(dateInput);
+  if (Number.isNaN(date.getTime())) return "Update time unavailable";
+  return new Intl.DateTimeFormat(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(date);
+}
+
 export default function Home() {
   const [activeTab, setActiveTab] = useState<string>("overview");
   const [selectedRegion, setSelectedRegion] = useState<string>("Hong Kong");
@@ -184,6 +199,14 @@ export default function Home() {
   const [selectedIndicator, setSelectedIndicator] = useState<Indicator | null>(null);
   const [calendarRegion, setCalendarRegion] = useState<string>("All");
   const [calendarImportance, setCalendarImportance] = useState<number | undefined>(undefined);
+  const [dismissedNotificationIds, setDismissedNotificationIds] = useState<Set<string>>(() => {
+    try {
+      const saved = window.localStorage.getItem("macrodesk.dismissed-update-labels");
+      return new Set<string>(saved ? JSON.parse(saved) : []);
+    } catch {
+      return new Set<string>();
+    }
+  });
 
   // Queries
   const overviewQuery = trpc.macro.overview.useQuery(undefined, {
@@ -262,12 +285,16 @@ export default function Home() {
     });
   }, [indicators, categoryFilter, searchQuery]);
 
-  const allNotifications = notificationsQuery.data ?? [];
   const effectiveNotifications = (notificationsQuery.data && notificationsQuery.data.length > 0)
     ? notificationsQuery.data
     : (overviewQuery.data?.notifications ?? []);
   const filteredNotifications = useMemo(() => {
-    return effectiveNotifications.filter((n) => {
+    return [...effectiveNotifications]
+      .sort((a, b) => {
+        const timeDelta = new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+        return timeDelta || b.id - a.id;
+      })
+      .filter((n) => {
       const matchGeo = feedRegionFilter === "All" || n.geography === feedRegionFilter;
       const matchUrgency = urgencyFilter === "All" || n.urgency === urgencyFilter;
       const matchSearch =
@@ -276,8 +303,22 @@ export default function Home() {
         n.summary.toLowerCase().includes(searchQuery.toLowerCase()) ||
         n.geography.toLowerCase().includes(searchQuery.toLowerCase());
       return matchGeo && matchUrgency && matchSearch;
+      });
+  }, [effectiveNotifications, feedRegionFilter, urgencyFilter, searchQuery]);
+
+  const dismissNewLabel = (notificationKey: string) => {
+    setDismissedNotificationIds((current) => {
+      if (current.has(notificationKey)) return current;
+      const next = new Set(current);
+      next.add(notificationKey);
+      try {
+        window.localStorage.setItem("macrodesk.dismissed-update-labels", JSON.stringify(Array.from(next)));
+      } catch {
+        // The label still dismisses for this session if storage is unavailable.
+      }
+      return next;
     });
-  }, [allNotifications, feedRegionFilter, urgencyFilter, searchQuery]);
+  };
 
   return (
     <div className="min-h-screen bg-[#0d1117] text-[#e6edf3] font-sans antialiased selection:bg-[#238636] selection:text-white">
@@ -547,10 +588,21 @@ export default function Home() {
                       const isUp = notif.direction === "up";
                       const isDown = notif.direction === "down";
                       const isUrgent = notif.urgency === "high";
+                      const notificationKey = `${notif.id}:${new Date(notif.updatedAt).getTime()}`;
+                      const isNew = notif.isFresh === 1 && !dismissedNotificationIds.has(notificationKey);
 
                       return (
                         <Card
                           key={notif.id}
+                          role="button"
+                          tabIndex={isNew ? 0 : -1}
+                          onClick={() => isNew && dismissNewLabel(notificationKey)}
+                          onKeyDown={(event) => {
+                            if (isNew && (event.key === "Enter" || event.key === " ")) {
+                              event.preventDefault();
+                              dismissNewLabel(notificationKey);
+                            }
+                          }}
                           className={`border transition-all bg-[#161b22] hover:bg-[#1c2128] ${
                             isUrgent
                               ? "border-[#f85149]/40 hover:border-[#f85149]"
@@ -578,9 +630,20 @@ export default function Home() {
                                 <Badge variant="secondary" className="text-[10px] bg-[#21262d] text-[#8b949e]">
                                   {notif.category}
                                 </Badge>
+                                {isNew && (
+                                  <Badge className="text-[10px] bg-[#238636] text-white px-1.5 py-0.5">
+                                    NEW
+                                  </Badge>
+                                )}
                               </div>
 
                               <div className="flex items-center gap-2 text-xs">
+                                <span
+                                  className="text-[10px] text-[#8b949e]"
+                                  title={formatUpdateTimestamp(notif.createdAt)}
+                                >
+                                  Updated {timeAgo(notif.updatedAt)}
+                                </span>
                                 <span className="font-mono text-[11px] text-[#8b949e]">
                                   {formatPeriod(notif.period)}
                                 </span>
@@ -643,6 +706,9 @@ export default function Home() {
                                 <Badge variant="outline" className="text-[10px] border-[#238636]/40 text-[#3fb950] bg-[#238636]/10 px-1 py-0">
                                   Verified Live
                                 </Badge>
+                              </span>
+                              <span className="text-[10px] text-[#8b949e]" title={formatUpdateTimestamp(notif.updatedAt)}>
+                                {formatUpdateTimestamp(notif.updatedAt)}
                               </span>
                               <a
                                 href={notif.sourceUrl}
@@ -1142,4 +1208,3 @@ export default function Home() {
     </div>
   );
 }
-
