@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, lt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   CalendarRefreshRun,
@@ -11,8 +11,12 @@ import {
   economicCalendarEvents,
   macroIndicators,
   macroObservations,
+  monitoringConfigs,
+  monitoringRuns,
   refreshRuns,
   updateNotifications,
+  updateReportItems,
+  updateReports,
   users,
 } from "../drizzle/schema";
 import { ENV } from "./_core/env";
@@ -363,4 +367,115 @@ export async function getLatestCalendarRefreshRun(): Promise<CalendarRefreshRun 
   if (!db) return null;
   const rows = await db.select().from(calendarRefreshRuns).orderBy(desc(calendarRefreshRuns.startedAt)).limit(1);
   return rows[0] ?? null;
+}
+
+
+export async function listUpdateReports(limit = 20) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(updateReports).orderBy(desc(updateReports.generatedAt), desc(updateReports.id)).limit(Math.min(Math.max(limit, 1), 100));
+}
+
+export async function getUpdateReport(reportId: number) {
+  const db = await getDb();
+  if (!db) return null;
+  const reports = await db.select().from(updateReports).where(eq(updateReports.id, reportId)).limit(1);
+  if (!reports[0]) return null;
+  const items = await db.select().from(updateReportItems).where(eq(updateReportItems.reportId, reportId)).orderBy(desc(updateReportItems.effectiveUpdatedAt), desc(updateReportItems.id));
+  return { report: reports[0], items };
+}
+
+export async function createUpdateReport(input: {
+  report: typeof updateReports.$inferInsert;
+  items: Array<Omit<typeof updateReportItems.$inferInsert, "reportId">>;
+}) {
+  const db = await getDb();
+  if (!db) return null;
+  await db.insert(updateReports).values(input.report);
+  const generatedAt = input.report.generatedAt;
+  if (!generatedAt) return null;
+  const insertedReports = await db
+    .select({ id: updateReports.id })
+    .from(updateReports)
+    .orderBy(desc(updateReports.id))
+    .limit(1);
+  const reportId = insertedReports[0]?.id;
+  if (!reportId) return null;
+  if (input.items.length > 0) {
+    await db.insert(updateReportItems).values(input.items.map((item) => ({ ...item, reportId })));
+  }
+  return getUpdateReport(reportId);
+}
+
+export async function getNotificationsForReport(input: {
+  windowStart: Date;
+  windowEnd: Date;
+  geography?: string;
+  category?: string;
+  urgency?: string;
+}) {
+  const db = await getDb();
+  if (!db) return [];
+  const rows = await db.select().from(updateNotifications).orderBy(desc(updateNotifications.updatedAt), desc(updateNotifications.id)).limit(5000);
+  return rows.filter((row) => {
+    const effective = new Date(row.updatedAt).getTime();
+    const inWindow = effective >= input.windowStart.getTime() && effective <= input.windowEnd.getTime();
+    const regionMatch = !input.geography || input.geography === "All" || row.geography === input.geography;
+    const categoryMatch = !input.category || input.category === "All" || row.category === input.category;
+    const urgencyMatch = !input.urgency || input.urgency === "All" || row.urgency === input.urgency;
+    return inWindow && regionMatch && categoryMatch && urgencyMatch;
+  });
+}
+
+export async function getMonitoringConfigs() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(monitoringConfigs).orderBy(monitoringConfigs.geography, monitoringConfigs.label);
+}
+
+export async function ensureMonitoringConfig(input: typeof monitoringConfigs.$inferInsert) {
+  const db = await getDb();
+  if (!db) return null;
+  const existing = await db.select().from(monitoringConfigs).where(eq(monitoringConfigs.indicatorKey, input.indicatorKey)).limit(1);
+  if (existing[0]) {
+    return existing[0];
+  }
+  await db.insert(monitoringConfigs).values(input);
+  const created = await db.select().from(monitoringConfigs).where(eq(monitoringConfigs.indicatorKey, input.indicatorKey)).limit(1);
+  return created[0] ?? null;
+}
+
+export async function updateMonitoringConfig(indicatorKey: string, input: Partial<typeof monitoringConfigs.$inferInsert>) {
+  const db = await getDb();
+  if (!db) return null;
+  await db.update(monitoringConfigs).set(input).where(eq(monitoringConfigs.indicatorKey, indicatorKey));
+  const rows = await db.select().from(monitoringConfigs).where(eq(monitoringConfigs.indicatorKey, indicatorKey)).limit(1);
+  return rows[0] ?? null;
+}
+
+export async function recordMonitoringRun(input: typeof monitoringRuns.$inferInsert) {
+  const db = await getDb();
+  if (!db) return null;
+  await db.insert(monitoringRuns).values(input);
+  return updateMonitoringConfig(input.indicatorKey, {
+    lastCheckedAt: input.checkedAt ?? new Date(),
+    lastStatus: input.status,
+    lastError: input.status === "error" ? input.message ?? null : null,
+    ...(input.detected ? { lastDetectedAt: input.checkedAt ?? new Date(), lastDetectedPeriod: input.period ?? null, lastDetectedValue: input.value ?? null } : {}),
+  });
+}
+
+export async function getMonitoringRuns(limit = 50) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(monitoringRuns).orderBy(desc(monitoringRuns.checkedAt), desc(monitoringRuns.id)).limit(Math.min(Math.max(limit, 1), 200));
+}
+
+export async function deleteSimulationData() {
+  const db = await getDb();
+  if (!db) return { observations: 0, notifications: 0, reportItems: 0 };
+  const observations = await db.delete(macroObservations).where(eq(macroObservations.isSimulation, 1));
+  const notifications = await db.delete(updateNotifications).where(eq(updateNotifications.isSimulation, 1));
+  const reportItems = await db.delete(updateReportItems).where(eq(updateReportItems.isSimulation, 1));
+  return { observations: Number((observations as any).affectedRows ?? 0), notifications: Number((notifications as any).affectedRows ?? 0), reportItems: Number((reportItems as any).affectedRows ?? 0) };
 }

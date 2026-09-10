@@ -14,17 +14,23 @@ import {
   Clock,
   Compass,
   Database,
+  Download,
   ExternalLink,
   Eye,
   Filter,
+  FileText,
+  FlaskConical,
   Globe2,
   Layers,
   LineChart as LineChartIcon,
   Minus,
   RefreshCw,
+  Radio,
+  RotateCcw,
   Search,
   ShieldAlert,
   Sparkles,
+  Play,
   TrendingDown,
   TrendingUp,
   Zap,
@@ -199,6 +205,10 @@ export default function Home() {
   const [selectedIndicator, setSelectedIndicator] = useState<Indicator | null>(null);
   const [calendarRegion, setCalendarRegion] = useState<string>("All");
   const [calendarImportance, setCalendarImportance] = useState<number | undefined>(undefined);
+  const [reportRegion, setReportRegion] = useState<string>("All");
+  const [reportCategory, setReportCategory] = useState<string>("All");
+  const [reportUrgency, setReportUrgency] = useState<string>("All");
+  const [selectedReportId, setSelectedReportId] = useState<number | null>(null);
   const [dismissedNotificationIds, setDismissedNotificationIds] = useState<Set<string>>(() => {
     try {
       const saved = window.localStorage.getItem("macrodesk.dismissed-update-labels");
@@ -236,6 +246,12 @@ export default function Home() {
     },
     { enabled: activeTab === "calendar", refetchInterval: 60000 }
   );
+  const reportsQuery = trpc.reports.list.useQuery({ limit: 12 }, { enabled: activeTab === "reports", refetchInterval: 30000 });
+  const reportDetailQuery = trpc.reports.get.useQuery(
+    { reportId: selectedReportId ?? 0 },
+    { enabled: activeTab === "reports" && selectedReportId !== null }
+  );
+  const monitoringQuery = trpc.monitoring.status.useQuery(undefined, { enabled: activeTab === "monitoring" || activeTab === "reports", refetchInterval: 30000 });
 
   // Mutations
   const utils = trpc.useUtils();
@@ -263,6 +279,52 @@ export default function Home() {
       toast.error(`Calendar sync unavailable: ${err.message}`);
       utils.calendar.status.invalidate();
     },
+  });
+
+  const reportGenerateMutation = trpc.reports.generate.useMutation({
+    onSuccess: (data) => {
+      if (data?.report?.id) setSelectedReportId(data.report.id);
+      toast.success("Manual 30-day report generated", { description: data?.report?.summary ?? "Report ready for review." });
+      utils.reports.list.invalidate();
+      utils.reports.get.invalidate();
+    },
+    onError: (err) => toast.error(`Report generation failed: ${err.message}`),
+  });
+
+  const monitoringRunMutation = trpc.monitoring.run.useMutation({
+    onSuccess: (data) => {
+      const detected = data.results.filter((item) => item.detected).length;
+      toast.success(detected ? `${detected} release update detected` : "Monitor checked — no new release detected");
+      utils.monitoring.status.invalidate();
+      utils.macro.overview.invalidate();
+      utils.macro.notifications.invalidate();
+    },
+    onError: (err) => toast.error(`Release monitor failed: ${err.message}`),
+  });
+
+  const simulationReleaseMutation = trpc.simulation.release.useMutation({
+    onSuccess: () => {
+      toast.success("Synthetic US CPI release inserted", { description: "The test card should now be newest and marked NEW." });
+      utils.macro.overview.invalidate();
+      utils.macro.notifications.invalidate();
+    },
+    onError: (err) => toast.error(`Simulation failed: ${err.message}`),
+  });
+  const simulationRevisionMutation = trpc.simulation.revision.useMutation({
+    onSuccess: () => {
+      toast.success("Synthetic US CPI revision inserted", { description: "The revision should become NEW again." });
+      utils.macro.overview.invalidate();
+      utils.macro.notifications.invalidate();
+    },
+    onError: (err) => toast.error(`Simulation revision failed: ${err.message}`),
+  });
+  const simulationResetMutation = trpc.simulation.reset.useMutation({
+    onSuccess: () => {
+      toast.success("Simulation rows reset");
+      utils.macro.overview.invalidate();
+      utils.macro.notifications.invalidate();
+    },
+    onError: (err) => toast.error(`Simulation reset failed: ${err.message}`),
   });
 
   const indicators = dashboardQuery.data?.indicators ?? [];
@@ -318,6 +380,19 @@ export default function Home() {
       }
       return next;
     });
+  };
+
+  const downloadReportMarkdown = async () => {
+    if (!selectedReportId) return;
+    const result = await utils.reports.markdown.fetch({ reportId: selectedReportId });
+    if (!result) return;
+    const blob = new Blob([result.markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${result.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`;
+    anchor.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -399,6 +474,20 @@ export default function Home() {
                 >
                   <CalendarDays className="h-3.5 w-3.5" />
                   ECONOMIC CALENDAR
+                </TabsTrigger>
+                <TabsTrigger
+                  value="reports"
+                  className="data-[state=active]:bg-[#1f6feb] data-[state=active]:text-white text-[#8b949e] hover:text-[#c9d1d9] text-xs font-semibold gap-2 px-4 h-8 transition-colors"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  30-DAY REPORTS
+                </TabsTrigger>
+                <TabsTrigger
+                  value="monitoring"
+                  className="data-[state=active]:bg-[#238636] data-[state=active]:text-white text-[#8b949e] hover:text-[#c9d1d9] text-xs font-semibold gap-2 px-4 h-8 transition-colors"
+                >
+                  <Radio className="h-3.5 w-3.5" />
+                  RELEASE MONITOR
                 </TabsTrigger>
               </TabsList>
 
@@ -871,6 +960,98 @@ export default function Home() {
             )}
           </div>
         )}
+        {/* ================= TAB 5: MANUAL 30-DAY REPORTS ================= */}
+        {activeTab === "reports" && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-[#161b22] border border-[#30363d] p-4 rounded-xl">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xl font-bold text-white tracking-tight">Manual 30-Day Update Reports</h2>
+                  <Badge className="bg-[#1f6feb] text-white text-[11px]">MANUAL ONLY</Badge>
+                </div>
+                <p className="text-xs text-[#8b949e] mt-1 max-w-3xl">Generate at any time. The server captures the click time and summarizes the rolling 30 days immediately preceding it — never a fixed June–September window.</p>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => reportGenerateMutation.mutate({ geography: reportRegion, category: reportCategory, urgency: reportUrgency })}
+                disabled={reportGenerateMutation.isPending}
+                className="bg-[#1f6feb] hover:bg-[#388bfd] text-white text-xs h-8 gap-1.5"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                {reportGenerateMutation.isPending ? "Generating..." : "Generate 30-Day Report"}
+              </Button>
+            </div>
+
+            <Card className="border-[#30363d] bg-[#161b22]">
+              <CardContent className="p-3 flex flex-wrap items-center gap-3">
+                <span className="text-xs text-[#8b949e]">Report filters</span>
+                <select value={reportRegion} onChange={(e) => setReportRegion(e.target.value)} className="bg-[#21262d] border border-[#30363d] rounded-md text-xs text-white px-2.5 py-1.5">
+                  {["All", ...REGIONS].map((region) => <option key={region}>{region}</option>)}
+                </select>
+                <select value={reportCategory} onChange={(e) => setReportCategory(e.target.value)} className="bg-[#21262d] border border-[#30363d] rounded-md text-xs text-white px-2.5 py-1.5">
+                  {["All", "Inflation", "Labour", "Activity", "Consumption", "Trade", "Monetary", "Sentiment"].map((category) => <option key={category}>{category}</option>)}
+                </select>
+                <select value={reportUrgency} onChange={(e) => setReportUrgency(e.target.value)} className="bg-[#21262d] border border-[#30363d] rounded-md text-xs text-white px-2.5 py-1.5">
+                  {["All", "high", "medium", "routine"].map((urgency) => <option key={urgency}>{urgency}</option>)}
+                </select>
+                <span className="text-[11px] text-[#8b949e] ml-auto">Reports are snapshots; later source updates appear only in a new manual report.</span>
+              </CardContent>
+            </Card>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <Card className="border-[#30363d] bg-[#161b22] lg:col-span-1">
+                <CardHeader className="pb-3"><CardTitle className="text-sm text-white">Generated reports</CardTitle><CardDescription className="text-xs text-[#8b949e]">Newest snapshots first</CardDescription></CardHeader>
+                <CardContent className="space-y-2">
+                  {reportsQuery.isLoading ? <Skeleton className="h-24 bg-[#21262d]" /> : reportsQuery.data?.length ? reportsQuery.data.map((item) => (
+                    <button key={item.id} onClick={() => setSelectedReportId(item.id)} className={`w-full text-left rounded-lg border p-3 transition-colors ${selectedReportId === item.id ? "border-[#58a6ff] bg-[#1f6feb]/10" : "border-[#30363d] bg-[#0d1117] hover:border-[#58a6ff]/50"}`}>
+                      <div className="flex items-start justify-between gap-2"><span className="text-xs font-semibold text-white line-clamp-2">{item.title}</span><ChevronRight className="h-3.5 w-3.5 text-[#8b949e] shrink-0" /></div>
+                      <div className="text-[10px] text-[#8b949e] mt-2">Generated {formatUpdateTimestamp(item.generatedAt)}</div>
+                      <div className="text-[10px] text-[#58a6ff] mt-1">{item.totalUpdates} updates · {item.highUrgencyUpdates} high urgency</div>
+                    </button>
+                  )) : <p className="text-xs text-[#8b949e] py-5">No reports yet. Generate one manually to create the first auditable snapshot.</p>}
+                </CardContent>
+              </Card>
+
+              <Card className="border-[#30363d] bg-[#161b22] lg:col-span-2">
+                <CardHeader className="pb-3 flex flex-row items-start justify-between gap-3">
+                  <div><CardTitle className="text-sm text-white">Report snapshot</CardTitle><CardDescription className="text-xs text-[#8b949e]">Exact server-captured window and source-linked update list</CardDescription></div>
+                  {selectedReportId && <Button size="sm" variant="outline" onClick={downloadReportMarkdown} className="h-7 text-[11px] border-[#30363d] bg-[#21262d] text-[#c9d1d9] gap-1.5"><Download className="h-3 w-3" /> Markdown</Button>}
+                </CardHeader>
+                <CardContent>
+                  {!reportDetailQuery.data ? <div className="rounded-lg border border-dashed border-[#30363d] p-10 text-center text-xs text-[#8b949e]">Select a generated report or generate a new one to inspect its 30-day snapshot.</div> : (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                        {[{ label: "Updates", value: reportDetailQuery.data.report.totalUpdates }, { label: "High urgency", value: reportDetailQuery.data.report.highUrgencyUpdates }, { label: "Regions", value: reportDetailQuery.data.report.regionsAffected }, { label: "Latest", value: reportDetailQuery.data.report.latestIndicator ?? "—" }].map((metric) => <div key={metric.label} className="rounded-lg bg-[#0d1117] border border-[#30363d] p-2.5"><p className="text-[10px] text-[#8b949e]">{metric.label}</p><p className="text-sm font-mono font-semibold text-white mt-1 truncate">{metric.value}</p></div>)}
+                      </div>
+                      <div className="rounded-lg border border-[#388bfd]/30 bg-[#1f6feb]/10 p-3 text-xs text-[#c9d1d9]"><strong className="text-white">Window:</strong> {formatUpdateTimestamp(reportDetailQuery.data.report.windowStart)} → {formatUpdateTimestamp(reportDetailQuery.data.report.windowEnd)}<span className="mx-2 text-[#8b949e]">·</span><strong className="text-white">Generated:</strong> {formatUpdateTimestamp(reportDetailQuery.data.report.generatedAt)}</div>
+                      <p className="text-xs leading-relaxed text-[#c9d1d9]">{reportDetailQuery.data.report.summary}</p>
+                      <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+                        {reportDetailQuery.data.items.length ? reportDetailQuery.data.items.map((item) => <div key={item.id} className="rounded-lg border border-[#30363d] bg-[#0d1117] p-3"><div className="flex flex-wrap items-center gap-2"><Badge variant="outline" className="text-[10px] border-[#58a6ff]/50 text-[#58a6ff]">{item.geography}</Badge><span className="text-xs font-semibold text-white">{item.indicatorLabel}</span><span className="text-[10px] text-[#8b949e]">{formatPeriod(item.period)}</span><span className="ml-auto text-[10px] text-[#8b949e]">{formatUpdateTimestamp(item.effectiveUpdatedAt)}</span></div><div className="flex items-center gap-3 mt-2 text-xs"><span className="font-mono text-white">{item.value}</span><span className="text-[#3fb950]">{item.changeLabel ?? "—"}</span><Badge className={item.urgency === "high" ? "bg-[#da3633] text-white text-[10px]" : "bg-[#21262d] text-[#8b949e] text-[10px]"}>{item.urgency ?? "routine"}</Badge><a href={item.sourceUrl} target="_blank" rel="noreferrer" className="ml-auto text-[#58a6ff] hover:underline">Source <ExternalLink className="inline h-3 w-3" /></a></div><p className="text-[11px] text-[#c9d1d9] mt-2">{item.summary}</p></div>) : <p className="text-xs text-[#8b949e]">No updates matched the selected rolling window.</p>}
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 6: RELEASE MONITOR AND TEST FEED ================= */}
+        {activeTab === "monitoring" && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-[#161b22] border border-[#30363d] p-4 rounded-xl">
+              <div><div className="flex items-center gap-2"><h2 className="text-xl font-bold text-white tracking-tight">Release Monitoring</h2><Badge className="bg-[#238636] text-white text-[11px]">DETERMINISTIC</Badge></div><p className="text-xs text-[#8b949e] mt-1 max-w-3xl">Checks the live macro adapters, compares period/value changes, and creates one idempotent update event only when a new release or revision is detected.</p></div>
+              <Button size="sm" onClick={() => monitoringRunMutation.mutate(undefined)} disabled={monitoringRunMutation.isPending} className="bg-[#238636] hover:bg-[#2ea043] text-white text-xs h-8 gap-1.5"><Radio className="h-3.5 w-3.5" />{monitoringRunMutation.isPending ? "Checking..." : "Run Monitor Now"}</Button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(monitoringQuery.data?.targets ?? []).map((target) => <Card key={target.indicatorKey} className="border-[#30363d] bg-[#161b22]"><CardContent className="p-4 space-y-3"><div className="flex items-start justify-between gap-2"><div><Badge variant="outline" className="text-[10px] border-[#3fb950]/40 text-[#3fb950]">{target.geography}</Badge><h3 className="text-sm font-semibold text-white mt-2">{target.label}</h3></div><span className={`text-[10px] font-semibold ${target.lastStatus === "error" ? "text-[#f85149]" : target.lastStatus === "success" ? "text-[#3fb950]" : "text-[#e3b341]"}`}>{target.lastStatus.toUpperCase()}</span></div><div className="grid grid-cols-2 gap-2 text-xs"><div className="bg-[#0d1117] border border-[#30363d] rounded p-2"><p className="text-[10px] text-[#8b949e]">Release window</p><p className="font-mono text-white mt-1">{target.windowStart ? new Date(target.windowStart).toLocaleString() : "Configured"}</p></div><div className="bg-[#0d1117] border border-[#30363d] rounded p-2"><p className="text-[10px] text-[#8b949e]">Last check</p><p className="font-mono text-white mt-1">{target.lastCheckedAt ? timeAgo(target.lastCheckedAt) : "Never"}</p></div></div>{target.lastDetectedPeriod && <p className="text-[11px] text-[#3fb950]">Detected {target.lastDetectedPeriod}: {target.lastDetectedValue}</p>}{target.lastError && <p className="text-[11px] text-[#f85149]">{target.lastError}</p>}</CardContent></Card>)}
+            </div>
+
+            <Card className="border-[#e3b341]/40 bg-[#161b22]"><CardHeader className="pb-3"><CardTitle className="text-sm text-white flex items-center gap-2"><FlaskConical className="h-4 w-4 text-[#e3b341]" /> Test Feed — Synthetic US CPI</CardTitle><CardDescription className="text-xs text-[#e3b341]">Simulation only. These controls never overwrite official live rows and are designed to exercise the real feed path.</CardDescription></CardHeader><CardContent className="space-y-3"><div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => simulationReleaseMutation.mutate()} disabled={simulationReleaseMutation.isPending} className="h-8 text-xs bg-[#9e6a03] hover:bg-[#bb8009] text-white gap-1.5"><Play className="h-3.5 w-3.5" />Simulate US CPI Release</Button><Button size="sm" variant="outline" onClick={() => simulationRevisionMutation.mutate()} disabled={simulationRevisionMutation.isPending} className="h-8 text-xs border-[#9e6a03]/60 text-[#e3b341] gap-1.5"><RotateCcw className="h-3.5 w-3.5" />Simulate Revision</Button><Button size="sm" variant="outline" onClick={() => simulationResetMutation.mutate()} disabled={simulationResetMutation.isPending} className="h-8 text-xs border-[#30363d] text-[#8b949e] gap-1.5">Reset Simulation</Button></div><div className="grid grid-cols-1 md:grid-cols-4 gap-2 text-[11px] text-[#c9d1d9]"><div className="rounded bg-[#0d1117] border border-[#30363d] p-2">1. Insert synthetic release</div><div className="rounded bg-[#0d1117] border border-[#30363d] p-2">2. Card moves newest</div><div className="rounded bg-[#0d1117] border border-[#30363d] p-2">3. NEW badge appears</div><div className="rounded bg-[#0d1117] border border-[#30363d] p-2">4. Click card to dismiss</div></div></CardContent></Card>
+          </div>
+        )}
+
         {/* ================= TAB 2: REGIONAL INDICATOR BOARD ================= */}
         {activeTab === "regional" && (
           <div className="space-y-6">

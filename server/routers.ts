@@ -6,6 +6,9 @@ import { publicProcedure, router } from "./_core/trpc";
 import * as db from "./db";
 import { getEconomicCalendarStatus, refreshEconomicCalendar } from "./calendar";
 import { refreshMacroData, REGIONS } from "./macro";
+import { generateManualUpdateReport, reportToMarkdown } from "./reports";
+import { getReleaseMonitoringStatus, runReleaseMonitor } from "./monitoring";
+import { resetSimulation, simulateUsCpiRelease } from "./simulation";
 
 const optionalDate = z.string().datetime({ offset: true }).optional();
 
@@ -66,6 +69,45 @@ export const appRouter = router({
       .query(async ({ input }) => {
         return db.getUpdateNotifications(input || {});
       }),
+  }),
+
+  reports: router({
+    list: publicProcedure
+      .input(z.object({ limit: z.number().int().min(1).max(50).optional().default(20) }).optional())
+      .query(({ input }) => db.listUpdateReports(input?.limit ?? 20)),
+
+    get: publicProcedure
+      .input(z.object({ reportId: z.number().int().positive() }))
+      .query(({ input }) => db.getUpdateReport(input.reportId)),
+
+    generate: publicProcedure
+      .input(z.object({
+        geography: z.string().optional().default("All"),
+        category: z.string().optional().default("All"),
+        urgency: z.string().optional().default("All"),
+        title: z.string().max(180).optional(),
+      }).optional())
+      .mutation(({ input }) => generateManualUpdateReport(input ?? {})),
+
+    markdown: publicProcedure
+      .input(z.object({ reportId: z.number().int().positive() }))
+      .query(async ({ input }) => {
+        const report = await db.getUpdateReport(input.reportId);
+        return report ? { markdown: reportToMarkdown(report), title: report.report.title } : null;
+      }),
+  }),
+
+  monitoring: router({
+    status: publicProcedure.query(() => getReleaseMonitoringStatus()),
+    run: publicProcedure
+      .input(z.object({ indicatorKey: z.string().optional() }).optional())
+      .mutation(({ input }) => runReleaseMonitor(input?.indicatorKey)),
+  }),
+
+  simulation: router({
+    release: publicProcedure.mutation(() => simulateUsCpiRelease(false)),
+    revision: publicProcedure.mutation(() => simulateUsCpiRelease(true)),
+    reset: publicProcedure.mutation(() => resetSimulation()),
   }),
 
   calendar: router({
