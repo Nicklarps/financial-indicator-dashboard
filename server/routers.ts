@@ -4,7 +4,10 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import * as db from "./db";
+import { getEconomicCalendarStatus, refreshEconomicCalendar } from "./calendar";
 import { refreshMacroData, REGIONS } from "./macro";
+
+const optionalDate = z.string().datetime({ offset: true }).optional();
 
 export const appRouter = router({
   system: systemRouter,
@@ -62,6 +65,50 @@ export const appRouter = router({
       )
       .query(async ({ input }) => {
         return db.getUpdateNotifications(input || {});
+      }),
+  }),
+
+  calendar: router({
+    status: publicProcedure.query(async () => getEconomicCalendarStatus()),
+
+    events: publicProcedure
+      .input(
+        z
+          .object({
+            region: z.string().optional(),
+            importance: z.number().int().min(1).max(3).optional(),
+            startDate: optionalDate,
+            endDate: optionalDate,
+            limit: z.number().int().min(1).max(500).optional().default(100),
+          })
+          .optional()
+      )
+      .query(async ({ input }) => {
+        return db.getEconomicCalendarEvents({
+          region: input?.region,
+          importance: input?.importance,
+          startDate: input?.startDate ? new Date(input.startDate) : undefined,
+          endDate: input?.endDate ? new Date(input.endDate) : undefined,
+          limit: input?.limit,
+        });
+      }),
+
+    refresh: publicProcedure
+      .input(
+        z
+          .object({
+            startDate: optionalDate,
+            endDate: optionalDate,
+            countries: z.array(z.string()).min(1).max(10).optional(),
+          })
+          .optional()
+      )
+      .mutation(async ({ input }) => {
+        return refreshEconomicCalendar({
+          startDate: input?.startDate ? new Date(input.startDate) : undefined,
+          endDate: input?.endDate ? new Date(input.endDate) : undefined,
+          countries: input?.countries,
+        });
       }),
   }),
 });

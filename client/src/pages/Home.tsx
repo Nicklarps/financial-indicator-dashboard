@@ -8,6 +8,7 @@ import {
   Bell,
   Building2,
   Calendar,
+  CalendarDays,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -103,6 +104,33 @@ type NotificationItem = {
   createdAt: string | Date;
 };
 
+type CalendarEvent = {
+  id: number;
+  calendarId: string;
+  country: string;
+  region: string;
+  category: string;
+  event: string;
+  reference: string | null;
+  referenceDate: string | Date | null;
+  eventDate: string | Date;
+  source: string | null;
+  sourceUrl: string | null;
+  actual: string | null;
+  previous: string | null;
+  forecast: string | null;
+  teForecast: string | null;
+  providerUrl: string | null;
+  importance: number | null;
+  providerLastUpdate: string | Date | null;
+  revised: string | null;
+  currency: string | null;
+  unit: string | null;
+  reconciliationStatus: string;
+  surpriseLabel: string | null;
+  retrievedAt: string | Date;
+};
+
 const REGIONS = [
   "Hong Kong",
   "United States",
@@ -154,6 +182,8 @@ export default function Home() {
   const [urgencyFilter, setUrgencyFilter] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedIndicator, setSelectedIndicator] = useState<Indicator | null>(null);
+  const [calendarRegion, setCalendarRegion] = useState<string>("All");
+  const [calendarImportance, setCalendarImportance] = useState<number | undefined>(undefined);
 
   // Queries
   const overviewQuery = trpc.macro.overview.useQuery(undefined, {
@@ -174,6 +204,16 @@ export default function Home() {
     { refetchInterval: 20000 }
   );
 
+  const calendarStatusQuery = trpc.calendar.status.useQuery(undefined, { refetchInterval: 60000 });
+  const calendarQuery = trpc.calendar.events.useQuery(
+    {
+      region: calendarRegion === "All" ? undefined : calendarRegion,
+      importance: calendarImportance,
+      limit: 150,
+    },
+    { enabled: activeTab === "calendar", refetchInterval: 60000 }
+  );
+
   // Mutations
   const utils = trpc.useUtils();
   const refreshMutation = trpc.macro.refresh.useMutation({
@@ -187,6 +227,18 @@ export default function Home() {
     },
     onError: (err) => {
       toast.error(`Refresh error: ${err.message}`);
+    },
+  });
+
+  const calendarRefreshMutation = trpc.calendar.refresh.useMutation({
+    onSuccess: (data) => {
+      toast.success(`Calendar synchronized: ${data.eventsSaved} events saved`);
+      utils.calendar.events.invalidate();
+      utils.calendar.status.invalidate();
+    },
+    onError: (err) => {
+      toast.error(`Calendar sync unavailable: ${err.message}`);
+      utils.calendar.status.invalidate();
     },
   });
 
@@ -299,6 +351,13 @@ export default function Home() {
                 >
                   <Compass className="h-3.5 w-3.5" />
                   PORTFOLIO ALLOCATION MATRIX
+                </TabsTrigger>
+                <TabsTrigger
+                  value="calendar"
+                  className="data-[state=active]:bg-[#d29922] data-[state=active]:text-white text-[#8b949e] hover:text-[#c9d1d9] text-xs font-semibold gap-2 px-4 h-8 transition-colors"
+                >
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  ECONOMIC CALENDAR
                 </TabsTrigger>
               </TabsList>
 
@@ -661,6 +720,91 @@ export default function Home() {
           </div>
         )}
 
+        {/* ================= TAB 4: TRADING ECONOMICS CALENDAR ================= */}
+        {activeTab === "calendar" && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-[#161b22] border border-[#30363d] p-4 rounded-xl">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xl font-bold text-white tracking-tight">Economic Release Calendar</h2>
+                  <Badge className={calendarStatusQuery.data?.configured ? "bg-[#238636] text-white text-[11px]" : "bg-[#9e6a03] text-white text-[11px]"}>
+                    {calendarStatusQuery.data?.configured ? "API CONNECTED" : "SERVER KEY REQUIRED"}
+                  </Badge>
+                </div>
+                <p className="text-xs text-[#8b949e] mt-1 max-w-3xl">Trading Economics supplies release timing, consensus, actuals, revisions, and provider metadata. The API key stays server-side; the dashboard reads only normalized database records.</p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => calendarRefreshMutation.mutate(undefined)}
+                disabled={calendarRefreshMutation.isPending || !calendarStatusQuery.data?.configured}
+                className="border-[#9e6a03]/50 bg-[#9e6a03]/10 hover:bg-[#9e6a03]/20 text-[#e3b341] text-xs h-8 gap-1.5"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${calendarRefreshMutation.isPending ? "animate-spin" : ""}`} />
+                {calendarRefreshMutation.isPending ? "Syncing Calendar..." : "Sync Calendar"}
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+              <Card className="lg:col-span-3 border-[#30363d] bg-[#161b22]">
+                <CardContent className="p-3 flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-[#8b949e] mr-1">Region</span>
+                  {["All", "Mainland China", "United Kingdom", "United States", "Japan", "Euro area", "Germany", "France"].map((region) => (
+                    <button key={region} onClick={() => setCalendarRegion(region)} className={`text-[11px] px-2.5 py-1 rounded-md transition-colors ${calendarRegion === region ? "bg-[#d29922] text-[#0d1117] font-semibold" : "text-[#8b949e] hover:bg-[#21262d] hover:text-white"}`}>{region}</button>
+                  ))}
+                  <div className="h-4 w-px bg-[#30363d] mx-1" />
+                  <span className="text-xs text-[#8b949e]">Importance</span>
+                  {[{ label: "All", value: undefined }, { label: "High", value: 3 }, { label: "Medium", value: 2 }, { label: "Low", value: 1 }].map((item) => (
+                    <button key={item.label} onClick={() => setCalendarImportance(item.value)} className={`text-[11px] px-2.5 py-1 rounded-md transition-colors ${calendarImportance === item.value ? "bg-[#30363d] text-white font-semibold" : "text-[#8b949e] hover:text-white"}`}>{item.label}</button>
+                  ))}
+                </CardContent>
+              </Card>
+              <Card className="border-[#30363d] bg-[#161b22]">
+                <CardContent className="p-3 h-full flex flex-col justify-center">
+                  <p className="text-[11px] text-[#8b949e]">Latest calendar sync</p>
+                  <p className="text-sm font-mono text-white mt-1">{calendarStatusQuery.data?.latestRefresh?.completedAt ? timeAgo(calendarStatusQuery.data.latestRefresh.completedAt) : "Not synchronized"}</p>
+                  <p className="text-[10px] text-[#8b949e] mt-1">{calendarStatusQuery.data?.latestRefresh?.status ?? "Awaiting server configuration"}</p>
+                </CardContent>
+              </Card>
+            </div>
+
+            {!calendarStatusQuery.data?.configured && (calendarQuery.data?.length ?? 0) === 0 ? (
+              <Card className="border-[#9e6a03]/40 bg-[#161b22]">
+                <CardContent className="p-8 text-center">
+                  <CalendarDays className="h-8 w-8 text-[#e3b341] mx-auto mb-3" />
+                  <h3 className="text-base font-semibold text-white">Trading Economics API key required</h3>
+                  <p className="text-xs text-[#8b949e] max-w-xl mx-auto mt-2 leading-relaxed">Add <span className="font-mono text-[#e3b341]">TRADING_ECONOMICS_API_KEY</span> as a server secret to enable live release ingestion. No key is exposed to the browser, and no static placeholder events are shown as live data.</p>
+                </CardContent>
+              </Card>
+            ) : calendarQuery.isLoading ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-32 rounded-lg bg-[#161b22] border border-[#30363d]" />)}</div>
+            ) : calendarQuery.data?.length ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {calendarQuery.data.map((item: CalendarEvent) => (
+                  <Card key={item.calendarId} className="border-[#30363d] bg-[#161b22] hover:border-[#d29922]/60 transition-colors">
+                    <CardContent className="p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2"><Badge variant="outline" className="text-[10px] border-[#d29922]/50 text-[#e3b341]">{item.region}</Badge><span className="text-[10px] text-[#8b949e]">{item.category}</span></div>
+                          <h3 className="text-sm font-semibold text-white mt-2">{item.event}</h3>
+                        </div>
+                        <div className="text-right shrink-0"><p className="text-[11px] font-mono text-[#c9d1d9]">{new Date(item.eventDate).toLocaleString()}</p><p className="text-[10px] text-[#8b949e]">{item.reference ?? "No reference"}</p></div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-xs">
+                        <div className="rounded bg-[#0d1117] border border-[#30363d] p-2"><p className="text-[10px] text-[#8b949e]">Actual</p><p className="font-mono text-white mt-1">{item.actual ?? "—"}</p></div>
+                        <div className="rounded bg-[#0d1117] border border-[#30363d] p-2"><p className="text-[10px] text-[#8b949e]">Forecast</p><p className="font-mono text-white mt-1">{item.forecast ?? item.teForecast ?? "—"}</p></div>
+                        <div className="rounded bg-[#0d1117] border border-[#30363d] p-2"><p className="text-[10px] text-[#8b949e]">Previous</p><p className="font-mono text-white mt-1">{item.previous ?? "—"}</p></div>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-[#8b949e] border-t border-[#30363d]/60 pt-2"><span>{item.surpriseLabel ?? (item.revised ? `Revised: ${item.revised}` : "No forecast surprise calculated")}</span><span>Importance {item.importance ?? "—"} · {item.source ?? "Trading Economics"}</span></div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            ) : (
+              <Card className="border-[#30363d] bg-[#161b22] p-8 text-center text-[#8b949e]">No calendar events have been synchronized for the selected filters.</Card>
+            )}
+          </div>
+        )}
         {/* ================= TAB 2: REGIONAL INDICATOR BOARD ================= */}
         {activeTab === "regional" && (
           <div className="space-y-6">
@@ -998,3 +1142,4 @@ export default function Home() {
     </div>
   );
 }
+

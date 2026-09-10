@@ -15,12 +15,6 @@ export const users = mysqlTable("users", {
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
 });
 
-export type User = typeof users.$inferSelect;
-export type InsertUser = typeof users.$inferInsert;
-
-/**
- * Macro Indicator definition table
- */
 export const macroIndicators = mysqlTable("macroIndicators", {
   id: int("id").autoincrement().primaryKey(),
   key: varchar("key", { length: 80 }).notNull().unique(),
@@ -38,9 +32,6 @@ export const macroIndicators = mysqlTable("macroIndicators", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
-/**
- * Monthly or periodic observation records
- */
 export const macroObservations = mysqlTable("macroObservations", {
   id: int("id").autoincrement().primaryKey(),
   indicatorId: int("indicatorId").notNull(),
@@ -55,9 +46,6 @@ export const macroObservations = mysqlTable("macroObservations", {
   fetchedAt: timestamp("fetchedAt").defaultNow().notNull(),
 });
 
-/**
- * Audit log of refresh runs
- */
 export const refreshRuns = mysqlTable("refreshRuns", {
   id: int("id").autoincrement().primaryKey(),
   status: varchar("status", { length: 30 }).notNull(),
@@ -68,9 +56,6 @@ export const refreshRuns = mysqlTable("refreshRuns", {
   completedAt: timestamp("completedAt"),
 });
 
-/**
- * Notification feed items across all regions
- */
 export const updateNotifications = mysqlTable("updateNotifications", {
   id: int("id").autoincrement().primaryKey(),
   indicatorId: int("indicatorId").notNull(),
@@ -82,16 +67,67 @@ export const updateNotifications = mysqlTable("updateNotifications", {
   value: varchar("value", { length: 40 }).notNull(),
   previousValue: varchar("previousValue", { length: 40 }),
   changeLabel: varchar("changeLabel", { length: 60 }),
-  direction: varchar("direction", { length: 20 }), // "up", "down", "unchanged"
-  urgency: varchar("urgency", { length: 20 }).default("routine"), // "high", "medium", "routine"
+  direction: varchar("direction", { length: 20 }),
+  urgency: varchar("urgency", { length: 20 }).default("routine"),
   summary: text("summary").notNull(),
   implication: text("implication"),
   sourceName: varchar("sourceName", { length: 160 }).notNull(),
   sourceUrl: text("sourceUrl").notNull(),
-  isFresh: int("isFresh").default(1), // 1 if >= June 2026
+  isFresh: int("isFresh").default(1),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/**
+ * Normalized Trading Economics calendar events.
+ * Provider IDs are retained for idempotent upserts; raw release fields are
+ * kept as strings because providers mix percentages, indexes, currencies,
+ * and textual placeholders in the same feed.
+ */
+export const economicCalendarEvents = mysqlTable("economicCalendarEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  calendarId: varchar("calendarId", { length: 64 }).notNull().unique(),
+  country: varchar("country", { length: 80 }).notNull(),
+  region: varchar("region", { length: 80 }).notNull(),
+  category: varchar("category", { length: 120 }).notNull(),
+  event: varchar("event", { length: 180 }).notNull(),
+  reference: varchar("reference", { length: 40 }),
+  referenceDate: timestamp("referenceDate"),
+  eventDate: timestamp("eventDate").notNull(),
+  source: varchar("source", { length: 180 }),
+  sourceUrl: text("sourceUrl"),
+  actual: varchar("actual", { length: 80 }),
+  previous: varchar("previous", { length: 80 }),
+  forecast: varchar("forecast", { length: 80 }),
+  teForecast: varchar("teForecast", { length: 80 }),
+  providerUrl: text("providerUrl"),
+  dateSpan: varchar("dateSpan", { length: 20 }),
+  importance: int("importance"),
+  providerLastUpdate: timestamp("providerLastUpdate"),
+  revised: varchar("revised", { length: 80 }),
+  currency: varchar("currency", { length: 20 }),
+  unit: varchar("unit", { length: 40 }),
+  ticker: varchar("ticker", { length: 100 }),
+  symbol: varchar("symbol", { length: 100 }),
+  reconciliationStatus: varchar("reconciliationStatus", { length: 30 }).notNull().default("live-preliminary"),
+  surpriseLabel: varchar("surpriseLabel", { length: 80 }),
+  retrievedAt: timestamp("retrievedAt").defaultNow().notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export const calendarRefreshRuns = mysqlTable("calendarRefreshRuns", {
+  id: int("id").autoincrement().primaryKey(),
+  status: varchar("status", { length: 30 }).notNull(),
+  eventsFetched: int("eventsFetched").notNull().default(0),
+  eventsSaved: int("eventsSaved").notNull().default(0),
+  countries: text("countries"),
+  errorMessage: text("errorMessage"),
+  startedAt: timestamp("startedAt").defaultNow().notNull(),
+  completedAt: timestamp("completedAt"),
+});
+
+export type User = typeof users.$inferSelect;
+export type InsertUser = typeof users.$inferInsert;
 export type MacroIndicator = typeof macroIndicators.$inferSelect;
 export type InsertMacroIndicator = typeof macroIndicators.$inferInsert;
 export type MacroObservation = typeof macroObservations.$inferSelect;
@@ -99,3 +135,6 @@ export type InsertMacroObservation = typeof macroObservations.$inferInsert;
 export type RefreshRun = typeof refreshRuns.$inferSelect;
 export type UpdateNotification = typeof updateNotifications.$inferSelect;
 export type InsertUpdateNotification = typeof updateNotifications.$inferInsert;
+export type EconomicCalendarEvent = typeof economicCalendarEvents.$inferSelect;
+export type InsertEconomicCalendarEvent = typeof economicCalendarEvents.$inferInsert;
+export type CalendarRefreshRun = typeof calendarRefreshRuns.$inferSelect;

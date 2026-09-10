@@ -1,10 +1,14 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
+  CalendarRefreshRun,
+  EconomicCalendarEvent,
   InsertMacroIndicator,
   InsertMacroObservation,
   InsertUpdateNotification,
   InsertUser,
+  calendarRefreshRuns,
+  economicCalendarEvents,
   macroIndicators,
   macroObservations,
   refreshRuns,
@@ -264,4 +268,95 @@ export async function getCrossRegionOverview() {
     totalNotifications: allNotifications.length,
     highUrgencyCount,
   };
+}
+
+export async function getEconomicCalendarEvents(filters?: {
+  region?: string;
+  importance?: number;
+  startDate?: Date;
+  endDate?: Date;
+  limit?: number;
+}) {
+  const db = await getDb();
+  if (!db) return [];
+
+  const conditions = [];
+  if (filters?.region && filters.region !== "All") {
+    conditions.push(eq(economicCalendarEvents.region, filters.region));
+  }
+  if (filters?.importance) {
+    conditions.push(eq(economicCalendarEvents.importance, filters.importance));
+  }
+  if (filters?.startDate) {
+    conditions.push(gte(economicCalendarEvents.eventDate, filters.startDate));
+  }
+  if (filters?.endDate) {
+    conditions.push(lte(economicCalendarEvents.eventDate, filters.endDate));
+  }
+
+  const query = db
+    .select()
+    .from(economicCalendarEvents)
+    .orderBy(desc(economicCalendarEvents.eventDate), desc(economicCalendarEvents.importance))
+    .limit(Math.min(Math.max(filters?.limit ?? 100, 1), 500));
+
+  return conditions.length ? query.where(and(...conditions)) : query;
+}
+
+export async function saveEconomicCalendarEvents(items: Array<Omit<EconomicCalendarEvent, "id" | "createdAt" | "updatedAt">>) {
+  const db = await getDb();
+  if (!db || items.length === 0) return 0;
+
+  for (const item of items) {
+    await db.insert(economicCalendarEvents).values(item).onDuplicateKeyUpdate({
+      set: {
+        country: item.country,
+        region: item.region,
+        category: item.category,
+        event: item.event,
+        reference: item.reference,
+        referenceDate: item.referenceDate,
+        eventDate: item.eventDate,
+        source: item.source,
+        sourceUrl: item.sourceUrl,
+        actual: item.actual,
+        previous: item.previous,
+        forecast: item.forecast,
+        teForecast: item.teForecast,
+        providerUrl: item.providerUrl,
+        dateSpan: item.dateSpan,
+        importance: item.importance,
+        providerLastUpdate: item.providerLastUpdate,
+        revised: item.revised,
+        currency: item.currency,
+        unit: item.unit,
+        ticker: item.ticker,
+        symbol: item.symbol,
+        reconciliationStatus: item.reconciliationStatus,
+        surpriseLabel: item.surpriseLabel,
+        retrievedAt: item.retrievedAt,
+      },
+    });
+  }
+  return items.length;
+}
+
+export async function recordCalendarRefreshRun(input: {
+  status: string;
+  eventsFetched: number;
+  eventsSaved: number;
+  countries?: string;
+  errorMessage?: string;
+  completedAt?: Date;
+}) {
+  const db = await getDb();
+  if (!db) return null;
+  return db.insert(calendarRefreshRuns).values(input);
+}
+
+export async function getLatestCalendarRefreshRun(): Promise<CalendarRefreshRun | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db.select().from(calendarRefreshRuns).orderBy(desc(calendarRefreshRuns.startedAt)).limit(1);
+  return rows[0] ?? null;
 }
