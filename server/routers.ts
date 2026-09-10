@@ -7,6 +7,7 @@ import * as db from "./db";
 import { getEconomicCalendarStatus, refreshEconomicCalendar } from "./calendar";
 import { refreshMacroData, REGIONS } from "./macro";
 import { generateManualUpdateReport, reportToMarkdown } from "./reports";
+import { reportToPdf } from "./report-pdf";
 import { getReleaseMonitoringStatus, runReleaseMonitor } from "./monitoring";
 import { resetSimulation, simulateUsCpiRelease } from "./simulation";
 
@@ -94,6 +95,19 @@ export const appRouter = router({
       .query(async ({ input }) => {
         const report = await db.getUpdateReport(input.reportId);
         return report ? { markdown: reportToMarkdown(report), title: report.report.title } : null;
+      }),
+
+    pdf: publicProcedure
+      .input(z.object({ reportId: z.number().int().positive() }))
+      .query(async ({ input }) => {
+        const report = await db.getUpdateReport(input.reportId);
+        if (!report) return null;
+        const pdf = await reportToPdf(report);
+        return {
+          pdfBase64: pdf.toString("base64"),
+          title: report.report.title,
+          generatedAt: report.report.generatedAt,
+        };
       }),
   }),
 

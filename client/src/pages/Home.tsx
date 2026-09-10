@@ -15,6 +15,7 @@ import {
   Compass,
   Database,
   Download,
+  FileDown,
   ExternalLink,
   Eye,
   Filter,
@@ -209,6 +210,7 @@ export default function Home() {
   const [reportCategory, setReportCategory] = useState<string>("All");
   const [reportUrgency, setReportUrgency] = useState<string>("All");
   const [selectedReportId, setSelectedReportId] = useState<number | null>(null);
+  const [pdfDownloadPending, setPdfDownloadPending] = useState(false);
   const [dismissedNotificationIds, setDismissedNotificationIds] = useState<Set<string>>(() => {
     try {
       const saved = window.localStorage.getItem("macrodesk.dismissed-update-labels");
@@ -393,6 +395,29 @@ export default function Home() {
     anchor.download = `${result.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`;
     anchor.click();
     URL.revokeObjectURL(url);
+  };
+
+  const downloadReportPdf = async () => {
+    if (!selectedReportId || pdfDownloadPending) return;
+    setPdfDownloadPending(true);
+    try {
+      const result = await utils.reports.pdf.fetch({ reportId: selectedReportId });
+      if (!result) return;
+      const binary = window.atob(result.pdfBase64);
+      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${result.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pdf`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      toast.success("PDF report downloaded", { description: "The client-meeting brief is ready to present or share." });
+    } catch (error) {
+      toast.error(`PDF export failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+    } finally {
+      setPdfDownloadPending(false);
+    }
   };
 
   return (
@@ -1015,7 +1040,7 @@ export default function Home() {
               <Card className="border-[#30363d] bg-[#161b22] lg:col-span-2">
                 <CardHeader className="pb-3 flex flex-row items-start justify-between gap-3">
                   <div><CardTitle className="text-sm text-white">Report snapshot</CardTitle><CardDescription className="text-xs text-[#8b949e]">Exact server-captured window and source-linked update list</CardDescription></div>
-                  {selectedReportId && <Button size="sm" variant="outline" onClick={downloadReportMarkdown} className="h-7 text-[11px] border-[#30363d] bg-[#21262d] text-[#c9d1d9] gap-1.5"><Download className="h-3 w-3" /> Markdown</Button>}
+                  {selectedReportId && <div className="flex items-center gap-2"><Button size="sm" variant="outline" onClick={downloadReportMarkdown} className="h-7 text-[11px] border-[#30363d] bg-[#21262d] text-[#c9d1d9] gap-1.5"><Download className="h-3 w-3" /> Markdown</Button><Button size="sm" onClick={downloadReportPdf} disabled={pdfDownloadPending} className="h-7 text-[11px] bg-[#1f6feb] hover:bg-[#388bfd] text-white gap-1.5"><FileDown className="h-3 w-3" /> {pdfDownloadPending ? "Preparing..." : "PDF Brief"}</Button></div>}
                 </CardHeader>
                 <CardContent>
                   {!reportDetailQuery.data ? <div className="rounded-lg border border-dashed border-[#30363d] p-10 text-center text-xs text-[#8b949e]">Select a generated report or generate a new one to inspect its 30-day snapshot.</div> : (

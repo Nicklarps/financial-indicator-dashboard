@@ -4,7 +4,9 @@
 
 Reports are generated only when the user clicks **Generate 30-Day Report**. At that moment the server captures `generatedAt` and summarizes the rolling interval from `generatedAt - 30 days` through `generatedAt`. The report stores the exact `windowStart`, `windowEnd`, filters, source links, and update items, so a previously generated snapshot remains auditable even after the live dashboard changes.
 
-The report tab supports region, category, and urgency filters. Reports are ordered newest first and can be opened as a snapshot or downloaded as Markdown. Report generation is intentionally not connected to the monitoring cron; a later live release becomes part of a report only when the user manually generates another report.
+The report tab supports region, category, and urgency filters. Reports are ordered newest first and can be opened as a snapshot or downloaded as Markdown. Each selected snapshot also provides a **PDF Brief** download for client meetings. The PDF preserves the exact server-captured window and filters, then presents an executive summary, headline metrics, a portfolio-manager readout prioritizing high-urgency items, a detailed update register, source links, and a discussion-use disclaimer. The PDF is generated on demand from the stored report snapshot, so it remains consistent with the Markdown export and does not silently incorporate later live data.
+
+Report generation is intentionally not connected to the monitoring cron; a later live release becomes part of a report only when the user manually generates another report.
 
 ## Release monitoring
 
