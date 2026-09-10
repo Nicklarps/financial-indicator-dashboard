@@ -110,6 +110,7 @@ type NotificationItem = {
   isFresh: number | null;
   createdAt: string | Date;
   updatedAt: string | Date;
+  isSimulation: number | null;
 };
 
 type CalendarEvent = {
@@ -369,6 +370,7 @@ export default function Home() {
       return matchGeo && matchUrgency && matchSearch;
       });
   }, [effectiveNotifications, feedRegionFilter, urgencyFilter, searchQuery]);
+  const officialFilteredNotificationCount = filteredNotifications.filter((notification) => notification.isSimulation !== 1).length;
 
   const dismissNewLabel = (notificationKey: string) => {
     setDismissedNotificationIds((current) => {
@@ -652,7 +654,7 @@ export default function Home() {
                       </Badge>
                     )}
                     <Badge variant="outline" className="text-[11px] bg-[#21262d] border-[#30363d] text-[#8b949e]">
-                      {filteredNotifications.length} items
+                      {officialFilteredNotificationCount} items
                     </Badge>
                   </div>
 

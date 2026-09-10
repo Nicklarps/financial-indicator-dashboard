@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isOfficialNotification } from "./db";
 import { RELEASE_MONITOR_TARGETS } from "./monitoring";
 import { getRolling30DayWindow, reportToMarkdown } from "./reports";
 
@@ -66,5 +67,13 @@ describe("release monitoring targets", () => {
       "uk_industrial_production_yoy",
     ]);
     expect(RELEASE_MONITOR_TARGETS.every((target) => target.windowEnd > target.windowStart)).toBe(true);
+  });
+});
+
+describe("regional simulation isolation", () => {
+  it("keeps synthetic notifications out of official regional counts", () => {
+    expect(isOfficialNotification({ isSimulation: 0 })).toBe(true);
+    expect(isOfficialNotification({ isSimulation: null })).toBe(true);
+    expect(isOfficialNotification({ isSimulation: 1 })).toBe(false);
   });
 });

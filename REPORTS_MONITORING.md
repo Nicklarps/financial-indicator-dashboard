@@ -20,6 +20,8 @@ The Test Feed controls insert isolated simulation rows labelled `Simulation — 
 
 The recommended test sequence is to simulate a release, confirm that the card is newest and marked `NEW`, click it to dismiss the label, simulate a revision to make the revision `NEW` again, and then reset the simulation.
 
+Simulation rows are deliberately isolated from official analytics. They remain visible in the global feed so the badge and recency behavior can be tested, but they are excluded from report generation, regional freshness ratios, regional notification totals, overview notification totals, high-urgency counters, and the feed item counter. Reset removes the synthetic observations, notifications, and report items without touching official data.
+
 ## Scheduling checklist
 
 After the site is deployed, create a managed heartbeat job targeting `/api/scheduled/release-monitor` with a five-minute cadence during the configured release window. The callback itself skips checks outside the configured window, so the schedule is safe to leave enabled while the window configuration is updated for future releases. Keep the job’s returned task UID in `monitoringConfigs.scheduleTaskUid` if the job is later edited or removed.

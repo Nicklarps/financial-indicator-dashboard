@@ -257,25 +257,33 @@ export async function getCrossRegionOverview() {
 
   const regionSummaries = Array.from(byRegion.entries()).map(([geography, stats]) => {
     const notifs = notificationsByRegion.get(geography) ?? [];
-    const freshNotifs = notifs.filter((n) => n.isFresh === 1);
+    // Synthetic release rows remain visible in the global update feed, but must
+    // never inflate official regional surveillance counts such as 6/6 -> 7/6.
+    const officialNotifs = notifs.filter(isOfficialNotification);
+    const freshNotifs = officialNotifs.filter((n) => n.isFresh === 1);
     return {
       geography,
       indicatorCount: stats.indicators,
-      notificationCount: notifs.length,
+      notificationCount: officialNotifs.length,
       freshCount: freshNotifs.length,
-      latestUpdate: notifs[0]?.updatedAt ?? null,
-      topUpdate: notifs[0] ?? null,
+      latestUpdate: officialNotifs[0]?.updatedAt ?? null,
+      topUpdate: officialNotifs[0] ?? null,
     };
   });
 
-  const highUrgencyCount = allNotifications.filter((n) => n.urgency === "high").length;
+  const officialNotifications = allNotifications.filter(isOfficialNotification);
+  const highUrgencyCount = officialNotifications.filter((n) => n.urgency === "high").length;
 
   return {
     regions: regionSummaries,
     notifications: allNotifications,
-    totalNotifications: allNotifications.length,
+    totalNotifications: officialNotifications.length,
     highUrgencyCount,
   };
+}
+
+export function isOfficialNotification(notification: { isSimulation?: number | null }) {
+  return notification.isSimulation !== 1;
 }
 
 export async function getEconomicCalendarEvents(filters?: {
@@ -418,6 +426,7 @@ export async function getNotificationsForReport(input: {
   if (!db) return [];
   const rows = await db.select().from(updateNotifications).orderBy(desc(updateNotifications.updatedAt), desc(updateNotifications.id)).limit(5000);
   return rows.filter((row) => {
+    if (!isOfficialNotification(row)) return false;
     const effective = new Date(row.updatedAt).getTime();
     const inWindow = effective >= input.windowStart.getTime() && effective <= input.windowEnd.getTime();
     const regionMatch = !input.geography || input.geography === "All" || row.geography === input.geography;
