@@ -205,6 +205,13 @@ export async function saveUpdateNotifications(items: InsertUpdateNotification[])
   return items.length;
 }
 
+export async function deleteNotificationsForIndicator(indicatorKey: string) {
+  const db = await getDb();
+  if (!db) return 0;
+  const deleted = await db.delete(updateNotifications).where(eq(updateNotifications.indicatorKey, indicatorKey));
+  return deleted[0]?.affectedRows ?? 0;
+}
+
 export async function getUpdateNotifications(filters?: { geography?: string; urgency?: string; limit?: number }) {
   const db = await getDb();
   if (!db) return [];

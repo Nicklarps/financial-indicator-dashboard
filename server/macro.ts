@@ -769,6 +769,12 @@ async function fetchTradingEconomicsSeries(key: string): Promise<Observation[]> 
   const prevMonth = match[6];
   const prevYear = match[7] || match[4] || "2026";
 
+  // PMI is an index level and must remain positive even when the release
+  // wording says the index "decreased". The verb describes the change, not
+  // the sign of the level itself (e.g. 49.50, not -49.50).
+  const normalizedLatestVal = key === "hk_pmi" ? Math.abs(Number(latestVal)).toFixed(2) : latestVal;
+  const normalizedPrevVal = key === "hk_pmi" ? Math.abs(Number(prevVal)).toFixed(2) : prevVal;
+
   const latestPeriod = `${latestYear}-${monthNameToNumber(latestMonth)}`;
   const prevPeriod = `${prevYear}-${monthNameToNumber(prevMonth)}`;
 
@@ -776,8 +782,8 @@ async function fetchTradingEconomicsSeries(key: string): Promise<Observation[]> 
     {
       period: latestPeriod,
       releasePeriod: latestPeriod,
-      value: latestVal,
-      previousValue: prevVal,
+      value: normalizedLatestVal,
+      previousValue: normalizedPrevVal,
       sourceUrl: url,
       status: "live",
       note: `Live Trading Economics release: ${latestMonth} ${latestYear} (${fullText.slice(0, 100)}...)`,
@@ -785,7 +791,7 @@ async function fetchTradingEconomicsSeries(key: string): Promise<Observation[]> 
     {
       period: prevPeriod,
       releasePeriod: prevPeriod,
-      value: prevVal,
+      value: normalizedPrevVal,
       sourceUrl: url,
       status: "live",
       note: `Prior month Trading Economics release: ${prevMonth} ${prevYear}`,
@@ -1115,6 +1121,7 @@ function generateImplication(
 export async function refreshMacroData(geography?: string) {
   csdTableCache.clear();
   fredCache.clear();
+  onsCache.clear();
 
   await db.ensureMacroIndicators(MACRO_DEFINITIONS);
   const indicators = await db.getMacroIndicators();
@@ -1197,6 +1204,12 @@ export async function refreshMacroData(geography?: string) {
 
   // Bulk save notifications into updateNotifications table
   if (notificationsToInsert.length > 0) {
+    // This series previously had two vintages persisted under different
+    // periods. Keep one current France production card after normalization so
+    // the feed cannot show conflicting values for the same source series.
+    if (notificationsToInsert.some((item) => item.indicatorKey === "fr_industrial_production_yoy")) {
+      await db.deleteNotificationsForIndicator("fr_industrial_production_yoy");
+    }
     await db.saveUpdateNotifications(notificationsToInsert);
   }
 
