@@ -5,7 +5,10 @@ export function compareValues(unit: string, latestValue: string | number, previo
 
   const absolute = latest - previous;
   const relative = previous === 0 ? null : (absolute / Math.abs(previous)) * 100;
-  const pointBased = unit.includes("%") || unit.includes("points") || unit.includes("pts");
+  // Index levels (including PMI, where 50 is neutral) should be compared in
+  // points. Relative percentages make a PMI move look like a return and can
+  // mislead portfolio interpretation.
+  const pointBased = unit.includes("%") || unit.includes("points") || unit.includes("pts") || unit.includes("index");
 
   return {
     absolute,

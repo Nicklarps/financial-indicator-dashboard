@@ -18,6 +18,12 @@ describe("Macro Engine Comparisons & Freshness", () => {
     expect(comp?.label).toBe("+0.60 pts");
   });
 
+  it("treats PMI index levels as point changes, not relative returns", () => {
+    const comp = compareValues("index (50 = neutral)", "49.50", "51.00");
+    expect(comp?.direction).toBe("down");
+    expect(comp?.label).toBe("-1.50 pts");
+  });
+
   it("correctly identifies June 2026 or later periods", () => {
     expect(isJune2026OrLater("2026-06")).toBe(true);
     expect(isJune2026OrLater("2026-07")).toBe(true);
@@ -60,6 +66,10 @@ describe("Macro Engine Comparisons & Freshness", () => {
     const overview = await db.getCrossRegionOverview();
     expect(overview.regions.length).toBe(8);
     expect(overview.totalNotifications).toBeGreaterThan(30);
+    for (const region of overview.regions) {
+      expect(region.freshCount).toBeLessThanOrEqual(region.indicatorCount);
+      expect(region.notificationCount).toBeLessThanOrEqual(region.indicatorCount);
+    }
 
     const notifications = await db.getUpdateNotifications({ limit: 10 });
     expect(notifications.length).toBeGreaterThan(0);

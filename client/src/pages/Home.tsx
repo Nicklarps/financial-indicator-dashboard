@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { lazy, Suspense, useState, useMemo } from "react";
 import { trpc } from "@/lib/trpc";
 import {
   Activity,
@@ -42,14 +42,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  Tooltip as RechartsTooltip,
-  ResponsiveContainer,
-} from "recharts";
+const IndicatorSparkline = lazy(() => import("@/components/IndicatorSparkline"));
 
 type Indicator = {
   id: number;
@@ -370,8 +363,6 @@ export default function Home() {
       return matchGeo && matchUrgency && matchSearch;
       });
   }, [effectiveNotifications, feedRegionFilter, urgencyFilter, searchQuery]);
-  const officialFilteredNotificationCount = filteredNotifications.filter((notification) => notification.isSimulation !== 1).length;
-
   const dismissNewLabel = (notificationKey: string) => {
     setDismissedNotificationIds((current) => {
       if (current.has(notificationKey)) return current;
@@ -425,18 +416,18 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-[#0d1117] text-[#e6edf3] font-sans antialiased selection:bg-[#238636] selection:text-white">
       {/* Top Professional Header */}
-      <header className="border-b border-[#30363d] bg-[#161b22]/90 backdrop-blur sticky top-0 z-40 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      <header className="border-b border-[#30363d] bg-[#161b22]/90 backdrop-blur sticky top-0 z-40 px-3 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
           <div className="h-9 w-9 rounded-lg bg-gradient-to-br from-[#238636] to-[#1f6feb] flex items-center justify-center text-white shadow-md shadow-[#238636]/20">
             <Activity className="h-5 w-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-bold tracking-tight text-white">GLOBAL MACRO DESK</h1>
-              <Badge variant="outline" className="text-[11px] font-semibold border-[#238636] text-[#3fb950] bg-[#238636]/10 px-2 py-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base font-bold tracking-tight text-white whitespace-nowrap">GLOBAL MACRO DESK</h1>
+              <Badge variant="outline" className="text-[10px] sm:text-[11px] font-semibold border-[#238636] text-[#3fb950] bg-[#238636]/10 px-2 py-0.5 whitespace-nowrap">
                 LIVE SOURCES ACTIVE
               </Badge>
-              <Badge variant="outline" className="text-[11px] font-mono border-[#388bfd]/40 text-[#58a6ff] bg-[#388bfd]/10 px-2 py-0.5">
+              <Badge variant="outline" className="text-[10px] sm:text-[11px] font-mono border-[#388bfd]/40 text-[#58a6ff] bg-[#388bfd]/10 px-2 py-0.5 whitespace-nowrap">
                 ≥ June 2026 Discipline
               </Badge>
             </div>
@@ -444,7 +435,7 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
           <Button
             size="sm"
             variant="outline"
@@ -466,11 +457,11 @@ export default function Home() {
       </header>
 
       {/* Main Tab Navigation */}
-      <div className="border-b border-[#30363d] bg-[#161b22]/50 px-6">
+      <div className="border-b border-[#30363d] bg-[#161b22]/50 px-3 sm:px-6 overflow-x-auto">
         <div className="flex items-center justify-between">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <div className="flex items-center justify-between py-2">
-              <TabsList className="bg-[#21262d] border border-[#30363d] p-0.5 h-9">
+            <div className="flex items-center justify-between gap-3 py-2 min-w-max">
+              <TabsList className="bg-[#21262d] border border-[#30363d] p-0.5 h-9 min-w-max">
                 <TabsTrigger
                   value="overview"
                   className="data-[state=active]:bg-[#238636] data-[state=active]:text-white text-[#8b949e] hover:text-[#c9d1d9] text-xs font-semibold gap-2 px-4 h-8 transition-colors"
@@ -541,7 +532,7 @@ export default function Home() {
       </div>
 
       {/* Main Content Area */}
-      <main className="p-6 max-w-[1600px] mx-auto space-y-6">
+      <main className="p-3 sm:p-6 max-w-[1600px] mx-auto space-y-6">
         {/* ================= TAB 1: UPDATE OVERVIEW (CROSS-REGION VERTICAL FEED) ================= */}
         {activeTab === "overview" && (
           <div className="space-y-6">
@@ -598,7 +589,7 @@ export default function Home() {
               <Card className="border-[#30363d] bg-[#161b22]">
                 <CardContent className="p-4 flex items-center justify-between">
                   <div>
-                    <p className="text-xs font-medium text-[#8b949e]">Vertical Update Notifications</p>
+                    <p className="text-xs font-medium text-[#8b949e]">Official Update Indicators</p>
                     <p className="text-2xl font-bold font-mono text-white mt-1">
                       {overviewQuery.data?.totalNotifications || 38} Active
                     </p>
@@ -629,7 +620,7 @@ export default function Home() {
                 <CardContent className="p-4 flex items-center justify-between">
                   <div>
                     <p className="text-xs font-medium text-[#8b949e]">Data Provenance Standard</p>
-                    <p className="text-2xl font-bold font-mono text-[#3fb950] mt-1">Zero Stale Data</p>
+                    <p className="text-2xl font-bold font-mono text-[#3fb950] mt-1">Latest Releases Live</p>
                     <p className="text-[11px] text-[#8b949e] mt-1">CSD, FRED, Destatis, Eurostat, BoE</p>
                   </div>
                   <div className="h-10 w-10 rounded-lg bg-[#8957e5]/20 flex items-center justify-center text-[#d2a8ff]">
@@ -654,7 +645,7 @@ export default function Home() {
                       </Badge>
                     )}
                     <Badge variant="outline" className="text-[11px] bg-[#21262d] border-[#30363d] text-[#8b949e]">
-                      {officialFilteredNotificationCount} items
+                      {filteredNotifications.length} rows
                     </Badge>
                   </div>
 
@@ -710,8 +701,9 @@ export default function Home() {
                       return (
                         <Card
                           key={notif.id}
-                          role="button"
-                          tabIndex={isNew ? 0 : -1}
+                          role={isNew ? "button" : undefined}
+                          tabIndex={isNew ? 0 : undefined}
+                          aria-label={isNew ? `Dismiss new ${notif.geography} ${notif.indicatorLabel} update` : undefined}
                           onClick={() => isNew && dismissNewLabel(notificationKey)}
                           onKeyDown={(event) => {
                             if (isNew && (event.key === "Enter" || event.key === " ")) {
@@ -719,7 +711,7 @@ export default function Home() {
                               dismissNewLabel(notificationKey);
                             }
                           }}
-                          className={`border transition-all bg-[#161b22] hover:bg-[#1c2128] ${
+                          className={`border transition-all bg-[#161b22] hover:bg-[#1c2128] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${
                             isUrgent
                               ? "border-[#f85149]/40 hover:border-[#f85149]"
                               : "border-[#30363d] hover:border-[#58a6ff]/40"
@@ -1199,18 +1191,13 @@ export default function Home() {
 
                         {/* Mini Sparkline Chart */}
                         {ind.history && ind.history.length > 2 && (
-                          <div className="h-10 w-full pt-1">
-                            <ResponsiveContainer width="100%" height="100%">
-                              <LineChart data={[...ind.history].reverse()}>
-                                <Line
-                                  type="monotone"
-                                  dataKey="value"
-                                  stroke={isUp ? "#3fb950" : isDown ? "#f85149" : "#58a6ff"}
-                                  strokeWidth={1.5}
-                                  dot={false}
-                                />
-                              </LineChart>
-                            </ResponsiveContainer>
+                          <div className="h-10 w-full pt-1" aria-label={`${ind.label} historical sparkline`}>
+                            <Suspense fallback={<div className="h-full rounded bg-[#21262d]/50" />}>
+                              <IndicatorSparkline
+                                data={[...ind.history].reverse()}
+                                color={isUp ? "#3fb950" : isDown ? "#f85149" : "#58a6ff"}
+                              />
+                            </Suspense>
                           </div>
                         )}
 
