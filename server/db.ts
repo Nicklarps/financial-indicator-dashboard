@@ -266,7 +266,7 @@ export async function getCrossRegionOverview() {
     const notifs = notificationsByRegion.get(geography) ?? [];
     // Synthetic release rows remain visible in the global update feed, but must
     // never inflate official regional surveillance counts such as 6/6 -> 7/6.
-    const officialNotifs = notifs.filter(isOfficialNotification);
+    const officialNotifs = latestOfficialNotificationPerIndicator(notifs.filter(isOfficialNotification));
     const freshNotifs = officialNotifs.filter((n) => n.isFresh === 1);
     return {
       geography,
@@ -278,7 +278,7 @@ export async function getCrossRegionOverview() {
     };
   });
 
-  const officialNotifications = allNotifications.filter(isOfficialNotification);
+  const officialNotifications = latestOfficialNotificationPerIndicator(allNotifications.filter(isOfficialNotification));
   const highUrgencyCount = officialNotifications.filter((n) => n.urgency === "high").length;
 
   return {
@@ -291,6 +291,16 @@ export async function getCrossRegionOverview() {
 
 export function isOfficialNotification(notification: { isSimulation?: number | null }) {
   return notification.isSimulation !== 1;
+}
+
+function latestOfficialNotificationPerIndicator<T extends { indicatorKey: string }>(notifications: T[]) {
+  const latestByIndicator = new Map<string, T>();
+  for (const notification of notifications) {
+    if (!latestByIndicator.has(notification.indicatorKey)) {
+      latestByIndicator.set(notification.indicatorKey, notification);
+    }
+  }
+  return Array.from(latestByIndicator.values());
 }
 
 export async function getEconomicCalendarEvents(filters?: {

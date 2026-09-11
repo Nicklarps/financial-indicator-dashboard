@@ -1207,8 +1207,10 @@ export async function refreshMacroData(geography?: string) {
     // This series previously had two vintages persisted under different
     // periods. Keep one current France production card after normalization so
     // the feed cannot show conflicting values for the same source series.
-    if (notificationsToInsert.some((item) => item.indicatorKey === "fr_industrial_production_yoy")) {
-      await db.deleteNotificationsForIndicator("fr_industrial_production_yoy");
+    for (const indicatorKey of ["uk_industrial_production_yoy", "fr_industrial_production_yoy"]) {
+      if (notificationsToInsert.some((item) => item.indicatorKey === indicatorKey)) {
+        await db.deleteNotificationsForIndicator(indicatorKey);
+      }
     }
     await db.saveUpdateNotifications(notificationsToInsert);
   }
