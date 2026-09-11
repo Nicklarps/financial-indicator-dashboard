@@ -29,9 +29,12 @@ const FRED_BASE = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=";
 const FRED_PAGE = "https://fred.stlouisfed.org/series/";
 const PMI_SOURCE = "https://tradingeconomics.com/hong-kong/manufacturing-pmi";
 const EUROSTAT_INDUSTRIAL_API = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/sts_inpr_m";
+const ONS_IOP_CSV = "https://www.ons.gov.uk/file?uri=/economy/economicoutputandproductivity/output/datasets/indexofproduction/current/diop.csv";
+const ONS_IOP_DATASET = "https://www.ons.gov.uk/economy/economicoutputandproductivity/output/datasets/indexofproduction";
 
 const csdTableCache = new Map<string, Promise<any>>();
 const fredCache = new Map<string, Promise<Observation[]>>();
+const onsCache = new Map<string, Promise<Observation[]>>();
 
 export const REGIONS = [
   "Hong Kong",
@@ -391,7 +394,7 @@ export const MACRO_DEFINITIONS: Definition[] = [
     unit: "% year-on-year",
     frequency: "monthly",
     interpretation: "Manufacturing, mining, and utility output trends.",
-    ...source("ONS / Trading Economics", "https://tradingeconomics.com/united-kingdom/industrial-production"),
+    ...source("ONS / Trading Economics", "https://tradingeconomics.com/united-kingdom/industrial-production", ONS_IOP_DATASET),
     sortOrder: 3,
   },
   {
@@ -706,7 +709,7 @@ async function fetchTradingEconomicsSeries(key: string): Promise<Observation[]> 
 
   // Regex pattern matching "increased/decreased to X in Month of Year from Y in Month of Year"
   const pattern =
-    /(?:increased|decreased|rose|fell|grew|declined|unchanged|advanced|dropped|edged up|edged down)?\s*(?:to\s+)?(-?[0-9]+(?:\.[0-9]+)?)\s*(?:percent|%|points|index points)?\s+in\s+([A-Za-z]+)(?:\s+of\s+([0-9]{4}))?\s+from\s+(-?[0-9]+(?:\.[0-9]+)?)\s*(?:percent|%|points|index points)?\s+in\s+([A-Za-z]+)(?:\s+of\s+([0-9]{4}))?/i;
+    /((?:increased|decreased|rose|fell|grew|declined|unchanged|advanced|dropped|edged up|edged down))?\s*(?:to\s+)?(-?[0-9]+(?:\.[0-9]+)?)\s*(?:percent|%|points|index points)?\s+in\s+([A-Za-z]+)(?:\s+of\s+([0-9]{4}))?\s+from\s+(-?[0-9]+(?:\.[0-9]+)?)\s*(?:percent|%|points|index points)?\s+in\s+([A-Za-z]+)(?:\s+of\s+([0-9]{4}))?/i;
 
   const match = fullText.match(pattern);
   if (!match) {
@@ -753,12 +756,18 @@ async function fetchTradingEconomicsSeries(key: string): Promise<Observation[]> 
     throw new Error(`Could not parse Trading Economics text for ${key}: ${fullText.slice(0, 100)}`);
   }
 
-  const latestVal = match[1];
-  const latestMonth = match[2];
-  const latestYear = match[3] || match[6] || "2026";
-  const prevVal = match[4];
-  const prevMonth = match[5];
-  const prevYear = match[6] || match[3] || "2026";
+  const verb = (match[1] ?? "").toLowerCase();
+  const signed = (value: string) => {
+    const numeric = Number(value);
+    if (numeric === 0 || value.startsWith("-")) return value;
+    return ["decreased", "fell", "declined", "dropped", "edged down"].includes(verb) ? `-${value}` : value;
+  };
+  const latestVal = signed(match[2]);
+  const latestMonth = match[3];
+  const latestYear = match[4] || match[7] || "2026";
+  const prevVal = signed(match[5]);
+  const prevMonth = match[6];
+  const prevYear = match[7] || match[4] || "2026";
 
   const latestPeriod = `${latestYear}-${monthNameToNumber(latestMonth)}`;
   const prevPeriod = `${prevYear}-${monthNameToNumber(prevMonth)}`;
@@ -786,12 +795,85 @@ async function fetchTradingEconomicsSeries(key: string): Promise<Observation[]> 
   return obs;
 }
 
+function parseCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === '"') {
+      if (quoted && line[index + 1] === '"') {
+        cell += '"';
+        index += 1;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (char === "," && !quoted) {
+      cells.push(cell);
+      cell = "";
+    } else {
+      cell += char;
+    }
+  }
+  cells.push(cell);
+  return cells;
+}
+
+async function fetchOnsIndustrialProduction(): Promise<Observation[]> {
+  const cached = onsCache.get("uk_industrial_production_yoy");
+  if (cached) return cached;
+
+  const promise = (async () => {
+    const res = await fetch(ONS_IOP_CSV, { signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`ONS Index of Production returned ${res.status}`);
+    const lines = (await res.text()).split(/\r?\n/).filter(Boolean);
+    const header = parseCsvLine(lines[0] ?? "");
+    const cdids = parseCsvLine(lines[1] ?? "");
+    const indexColumn = cdids.indexOf("K222");
+    if (indexColumn < 0) throw new Error("ONS Index of Production K222 series was not found");
+
+    const months: Array<{ period: string; value: number }> = [];
+    const monthMap: Record<string, string> = { JAN: "01", FEB: "02", MAR: "03", APR: "04", MAY: "05", JUN: "06", JUL: "07", AUG: "08", SEP: "09", OCT: "10", NOV: "11", DEC: "12" };
+    for (const line of lines.slice(7)) {
+      const cells = parseCsvLine(line);
+      const match = cells[0]?.match(/^(\d{4}) ([A-Z]{3})$/);
+      const value = Number(cells[indexColumn]);
+      if (!match || !monthMap[match[2]] || !Number.isFinite(value)) continue;
+      months.push({ period: `${match[1]}-${monthMap[match[2]]}`, value });
+    }
+
+    const byPeriod = new Map(months.map((item) => [item.period, item.value]));
+    const observations: Observation[] = [];
+    for (const { period, value } of months) {
+        const [year, month] = period.split("-");
+        const prior = byPeriod.get(`${Number(year) - 1}-${month}`);
+        if (prior === undefined || prior === 0) continue;
+        observations.push({
+          period,
+          releasePeriod: period,
+          value: (((value - prior) / Math.abs(prior)) * 100).toFixed(2),
+          sourceUrl: ONS_IOP_DATASET,
+          status: "live" as const,
+          note: `ONS K222 seasonally adjusted production index YoY: ${value} vs ${prior} (${Number(year) - 1}-${month})`,
+        });
+    }
+
+    observations.splice(0, Math.max(0, observations.length - 12));
+    observations.reverse();
+
+    if (!observations.length) throw new Error(`ONS Index of Production returned no YoY observations (columns: ${header.length})`);
+    return observations;
+  })();
+  onsCache.set("uk_industrial_production_yoy", promise);
+  return promise;
+}
+
 /**
  * Fetch and parse Eurostat Industrial Production series
  */
 async function fetchEurostatIndustrial(key: string): Promise<Observation[]> {
   const geo = key.startsWith("de_") ? "DE" : "FR";
-  const url = `${EUROSTAT_INDUSTRIAL_API}?geo=${geo}&freq=M&indic_bt=PRD&nace_r2=B-D&s_adj=SCA&unit=I21&sinceTimePeriod=2025-05`;
+  const url = `${EUROSTAT_INDUSTRIAL_API}?geo=${geo}&freq=M&indic_bt=PRD&nace_r2=B-D&s_adj=SCA&unit=I21&sinceTimePeriod=2024-01`;
   const res = await fetch(url, {
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(15000),
@@ -822,26 +904,16 @@ async function fetchEurostatIndustrial(key: string): Promise<Observation[]> {
     const curVal = byPeriod.get(curPeriod)!;
     const prevVal = byPeriod.get(prevYearPeriod);
 
-    if (prevVal !== undefined && prevVal !== 0) {
-      const yoy = ((curVal - prevVal) / Math.abs(prevVal)) * 100;
-      obs.push({
-        period: curPeriod,
-        releasePeriod: curPeriod,
-        value: yoy.toFixed(2),
-        sourceUrl: "https://ec.europa.eu/eurostat/databrowser/view/sts_inpr_m/default/table?lang=en",
-        status: "live",
-        note: `Eurostat sts_inpr_m YoY: ${curVal} vs ${prevVal} (${prevYearPeriod})`,
-      });
-    } else {
-      obs.push({
-        period: curPeriod,
-        releasePeriod: curPeriod,
-        value: curVal.toFixed(1),
-        sourceUrl: "https://ec.europa.eu/eurostat/databrowser/view/sts_inpr_m/default/table?lang=en",
-        status: "live",
-        note: `Eurostat sts_inpr_m index level (2021=100)`,
-      });
-    }
+    if (prevVal === undefined || prevVal === 0) continue;
+    const yoy = ((curVal - prevVal) / Math.abs(prevVal)) * 100;
+    obs.push({
+      period: curPeriod,
+      releasePeriod: curPeriod,
+      value: yoy.toFixed(2),
+      sourceUrl: "https://ec.europa.eu/eurostat/databrowser/view/sts_inpr_m/default/table?lang=en",
+      status: "live",
+      note: `Eurostat sts_inpr_m I21 index YoY: ${curVal} vs ${prevVal} (${prevYearPeriod})`,
+    });
   }
 
   return obs.reverse();
@@ -938,6 +1010,15 @@ export async function fetchSeries(key: string): Promise<Observation[]> {
 
   if (key.startsWith("cn_")) {
     return fetchTradingEconomicsSeries(key);
+  }
+
+  if (key === "uk_industrial_production_yoy") {
+    try {
+      return await fetchOnsIndustrialProduction();
+    } catch (error) {
+      console.warn(`[Macro] ONS UK industrial production fallback: ${error instanceof Error ? error.message : String(error)}`);
+      return fetchTradingEconomicsSeries(key);
+    }
   }
 
   if (key === "de_industrial_production_yoy" || key === "fr_industrial_production_yoy") {
