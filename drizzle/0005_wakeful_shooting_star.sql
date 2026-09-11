@@ -1,0 +1,1 @@
+ALTER TABLE `updateNotifications` ADD CONSTRAINT `updateNotifications_indicator_period_unique` UNIQUE(`indicatorKey`,`period`);

@@ -186,23 +186,49 @@ export async function saveMacroObservation(input: InsertMacroObservation) {
 
 export async function saveUpdateNotifications(items: InsertUpdateNotification[]) {
   const db = await getDb();
-  if (!db || items.length === 0) return 0;
+  if (!db || items.length === 0) return { inserted: 0, revised: 0, unchanged: 0 };
+
+  let inserted = 0;
+  let revised = 0;
+  let unchanged = 0;
 
   for (const item of items) {
     // Check if notification already exists for this indicator + period
     const existing = await db
-      .select({ id: updateNotifications.id })
+      .select()
       .from(updateNotifications)
       .where(and(eq(updateNotifications.indicatorKey, item.indicatorKey), eq(updateNotifications.period, item.period)))
+      .orderBy(desc(updateNotifications.updatedAt), desc(updateNotifications.id))
       .limit(1);
 
     if (existing[0]) {
-      await db.update(updateNotifications).set(item).where(eq(updateNotifications.id, existing[0].id));
+      if (isMaterialNotificationChange(existing[0], item)) {
+        await db.update(updateNotifications).set(item).where(eq(updateNotifications.id, existing[0].id));
+        revised++;
+      } else {
+        unchanged++;
+      }
     } else {
       await db.insert(updateNotifications).values(item);
+      inserted++;
     }
   }
-  return items.length;
+  return { inserted, revised, unchanged };
+}
+
+function normalizeComparableValue(value: unknown) {
+  if (value === null || value === undefined || value === "") return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : String(value);
+}
+
+export function isMaterialNotificationChange(
+  existing: Pick<typeof updateNotifications.$inferSelect, "value" | "previousValue" | "isSimulation">,
+  incoming: Pick<typeof updateNotifications.$inferInsert, "value" | "previousValue" | "isSimulation">
+) {
+  return normalizeComparableValue(existing.value) !== normalizeComparableValue(incoming.value)
+    || normalizeComparableValue(existing.previousValue) !== normalizeComparableValue(incoming.previousValue)
+    || Number(existing.isSimulation ?? 0) !== Number(incoming.isSimulation ?? 0);
 }
 
 export async function deleteNotificationsForIndicator(indicatorKey: string) {

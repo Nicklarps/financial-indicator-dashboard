@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { int, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -81,7 +81,9 @@ export const updateNotifications = mysqlTable("updateNotifications", {
   idempotencyKey: varchar("idempotencyKey", { length: 180 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, (table) => ({
+  indicatorPeriodUnique: uniqueIndex("updateNotifications_indicator_period_unique").on(table.indicatorKey, table.period),
+}));
 
 export const economicCalendarEvents = mysqlTable("economicCalendarEvents", {
   id: int("id").autoincrement().primaryKey(),

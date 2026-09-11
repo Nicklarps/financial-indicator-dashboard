@@ -1134,6 +1134,7 @@ export async function refreshMacroData(geography?: string) {
 
   const startedAt = new Date();
   const notificationsToInsert: any[] = [];
+  let notificationPersistence = { inserted: 0, revised: 0, unchanged: 0 };
 
   const results = await Promise.all(
     definitions.map(async (def) => {
@@ -1204,15 +1205,7 @@ export async function refreshMacroData(geography?: string) {
 
   // Bulk save notifications into updateNotifications table
   if (notificationsToInsert.length > 0) {
-    // This series previously had two vintages persisted under different
-    // periods. Keep one current France production card after normalization so
-    // the feed cannot show conflicting values for the same source series.
-    for (const indicatorKey of ["uk_industrial_production_yoy", "fr_industrial_production_yoy"]) {
-      if (notificationsToInsert.some((item) => item.indicatorKey === indicatorKey)) {
-        await db.deleteNotificationsForIndicator(indicatorKey);
-      }
-    }
-    await db.saveUpdateNotifications(notificationsToInsert);
+    notificationPersistence = await db.saveUpdateNotifications(notificationsToInsert);
   }
 
   const saved = results.reduce((t, r) => t + r.saved, 0);
@@ -1233,6 +1226,7 @@ export async function refreshMacroData(geography?: string) {
     saved,
     failed,
     messages,
+    notificationPersistence,
     startedAt: startedAt.toISOString(),
     completedAt: completedAt.toISOString(),
   };

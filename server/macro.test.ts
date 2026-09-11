@@ -4,6 +4,20 @@ import { MACRO_DEFINITIONS, REGIONS } from "./macro";
 import * as db from "./db";
 
 describe("Macro Engine Comparisons & Freshness", () => {
+  it("does not treat numeric formatting differences as a notification change", () => {
+    expect(db.isMaterialNotificationChange(
+      { value: "49.50", previousValue: "51.00", isSimulation: 0 },
+      { value: "49.5", previousValue: "51", isSimulation: 0 },
+    )).toBe(false);
+  });
+
+  it("detects a same-period value revision as a material notification change", () => {
+    expect(db.isMaterialNotificationChange(
+      { value: "49.50", previousValue: "51.00", isSimulation: 0 },
+      { value: "49.60", previousValue: "51.00", isSimulation: 0 },
+    )).toBe(true);
+  });
+
   it("correctly evaluates percentage point changes for percentage indicators", () => {
     const comp = compareValues("% year-on-year", "3.30", "3.46");
     expect(comp).not.toBeNull();
