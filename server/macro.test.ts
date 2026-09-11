@@ -11,6 +11,13 @@ describe("Macro Engine Comparisons & Freshness", () => {
     )).toBe(false);
   });
 
+  it("does not treat a changed comparison baseline as a new release", () => {
+    expect(db.isMaterialNotificationChange(
+      { value: "0.61", previousValue: "-0.20", isSimulation: 0 },
+      { value: "0.61", previousValue: "0.00", isSimulation: 0 },
+    )).toBe(false);
+  });
+
   it("detects a same-period value revision as a material notification change", () => {
     expect(db.isMaterialNotificationChange(
       { value: "49.50", previousValue: "51.00", isSimulation: 0 },

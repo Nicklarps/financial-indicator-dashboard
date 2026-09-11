@@ -226,8 +226,11 @@ export function isMaterialNotificationChange(
   existing: Pick<typeof updateNotifications.$inferSelect, "value" | "previousValue" | "isSimulation">,
   incoming: Pick<typeof updateNotifications.$inferInsert, "value" | "previousValue" | "isSimulation">
 ) {
+  // `previousValue` is a comparison baseline and can be revised by a source
+  // without representing a new release. For report chronology, the released
+  // value for the period is the event identity; only that value (or simulation
+  // namespace) should re-surface an existing period as a revision.
   return normalizeComparableValue(existing.value) !== normalizeComparableValue(incoming.value)
-    || normalizeComparableValue(existing.previousValue) !== normalizeComparableValue(incoming.previousValue)
     || Number(existing.isSimulation ?? 0) !== Number(incoming.isSimulation ?? 0);
 }
 
